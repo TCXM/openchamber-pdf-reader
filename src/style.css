@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light dark;
+  font: 13px system-ui, sans-serif;
+  background: var(--oc-background, Canvas);
+  color: var(--oc-foreground, CanvasText);
+}
+
+body {
+  height: 100dvh;
+  margin: 0;
+}
+
+#status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 16px;
+  color: var(--oc-muted, GrayText);
+  text-align: center;
+}
+
+#status[hidden] {
+  display: none;
+}
+
+#reader, embedpdf-viewer {
+  display: block;
+  height: 100%;
+  min-width: 0;
+}

@@ -1,0 +1,101 @@
+.oc-annotation-overlay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+[part~="inline-comment"] {
+  width: min(280px, calc(100vw - 24px));
+  max-height: 45vh;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--epdf-border);
+  border-radius: 8px;
+  background: var(--epdf-surface-raised);
+  color: var(--epdf-text);
+  box-shadow: 0 6px 20px #0003;
+  font: 13px/1.4 var(--epdf-font, system-ui);
+}
+
+[part~="inline-comment"] textarea {
+  display: block;
+  width: 100%;
+  padding: 5px 6px;
+  resize: vertical;
+  border: 1px solid var(--epdf-border);
+  border-radius: 5px;
+  background: var(--epdf-surface);
+  color: inherit;
+  font: inherit;
+}
+
+[part~="inline-comment"] p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+
+.oc-inline-comment-heading,
+.oc-inline-comment-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.oc-inline-comment-heading { margin-bottom: 4px; }
+.oc-inline-comment-actions { margin-top: 4px; justify-content: flex-end; }
+.oc-inline-comment-replies { border-top: 1px solid var(--epdf-border); margin-top: 4px; }
+
+[part~="inline-comment"] button {
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+[part~="inline-comment"] button:hover { background: var(--epdf-hover); }
+
+/* Match the OpenChamber Files toolbar on desktop; keep the larger touch targets. */
+@media not (pointer: coarse) {
+  [part~="toolbar-button"] {
+    height: 24px;
+    min-width: 24px;
+    padding: 0 4px;
+    border-radius: 5px;
+  }
+
+  [part~="toolbar-button"] svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  [part~="mode-tab"] {
+    height: 24px;
+    min-width: 24px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+
+  [data-bar="main"],
+  [data-bar="annotate"],
+  [data-bar="shapes"],
+  [data-bar="insert"] {
+    padding: 4px 8px;
+  }
+
+  [data-bar="main"] input[type="text"],
+  [part~="toolbar-pager"] button:not([part~="toolbar-button"]),
+  [part~="toolbar-pager"] .leading-8 {
+    height: 24px;
+    line-height: 24px;
+    font-size: 12px;
+  }
+
+  [part~="toolbar-selection"],
+  [part~="toolbar-annotation"] {
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+  }
+}
