@@ -11,12 +11,16 @@
 }
 
 .oc-margin-note {
+  --oc-note-paper: color-mix(in srgb, var(--oc-note-ink) 46%, #fff8e8);
+  --oc-note-marker: color-mix(in srgb, var(--oc-note-ink) 76%, var(--oc-note-paper));
+  --oc-note-accent: color-mix(in srgb, var(--oc-note-ink) 34%, #3d2b21);
+  --oc-note-rule: color-mix(in srgb, var(--oc-note-accent) 42%, var(--oc-note-paper));
   position: absolute;
   box-sizing: border-box;
   transform-origin: top left;
   cursor: pointer;
   border: 0;
-  background: color-mix(in srgb, var(--oc-note-ink) 46%, #fff8e8);
+  background: var(--oc-note-paper);
   z-index: 1;
   display: flex;
   align-items: flex-start;
@@ -29,27 +33,87 @@
   text-align: start;
 }
 
-.oc-margin-note-link {
-  position: absolute;
-  z-index: 0;
-  transform-origin: top left;
-  pointer-events: none;
-  visibility: hidden;
-  stroke: color-mix(in srgb, var(--oc-note-ink), var(--epdf-text) 30%);
-}
-
-.oc-margin-note:is(:hover, :focus-visible) + .oc-margin-note-link {
-  visibility: visible;
-}
-
-.oc-margin-note span {
+.oc-note-body {
+  min-width: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
+.oc-note-body strong {
+  font-weight: inherit;
+  background: linear-gradient(transparent 49%, var(--oc-note-marker) 49%, var(--oc-note-marker) 88%, transparent 95%);
+  border-radius: 0.14em 0.28em 0.1em 0.2em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.oc-note-body :is(.oc-note-heading, .oc-note-paragraph, .oc-note-quote, .oc-note-list, .oc-note-code-block, .oc-note-rule) {
+  display: block;
+}
+
+.oc-note-body > * + :is(.oc-note-heading, .oc-note-paragraph, .oc-note-quote, .oc-note-list, .oc-note-code-block, .oc-note-rule) {
+  margin-top: 0.4em;
+}
+
+.oc-note-heading {
+  font-size: 1.15em;
+  line-height: 1.25;
+}
+
+.oc-note-quote {
+  padding-inline-start: 0.55em;
+  border-inline-start: 2px solid var(--oc-note-rule);
+}
+
+.oc-note-list-item {
+  display: block;
+  position: relative;
+  padding-inline-start: 1.25em;
+}
+
+.oc-note-list-label {
+  position: absolute;
+  inset-inline-start: 0;
+  color: var(--oc-note-accent);
+}
+
+.oc-note-body code {
+  padding-inline: 0.2em;
+  border-radius: 0.2em;
+  background: color-mix(in srgb, var(--oc-note-accent) 10%, var(--oc-note-paper));
+  font: 0.87em/1.45 ui-monospace, monospace;
+}
+
+.oc-note-body .oc-note-code-block { padding: 0.3em 0.4em; }
+.oc-note-link-text { text-decoration: underline dotted var(--oc-note-accent); }
+.oc-note-rule { border-block-start: 1px solid var(--oc-note-rule); }
+
 .oc-margin-note:focus-visible {
   outline: 2px solid var(--epdf-accent);
   outline-offset: 1px;
+}
+
+@media (pointer: coarse) and (max-width: 600px) {
+  [data-bar="main"],
+  [data-bar="annotate"],
+  [data-bar="shapes"],
+  [data-bar="insert"] {
+    padding: 2px 6px;
+  }
+
+  [data-bar="main"] :is([part~="toolbar-button"], [part~="mode-tab"]) > svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  [part~="toolbar-pager"] {
+    gap: 0 !important;
+  }
+
+  [part~="toolbar-pager"] .leading-8 {
+    padding-inline: 2px;
+    font-size: 12px;
+  }
 }
 
 [part~="inline-comment"] {

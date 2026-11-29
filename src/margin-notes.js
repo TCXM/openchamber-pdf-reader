@@ -16,6 +16,8 @@ const WENKAI = 'LXGW WenKai Lite';
 const PATRICK_HAND = 'Patrick Hand';
 const patrickDescriptors = { unicodeRange: 'U+0000-024F, U+1E00-1EFF', sizeAdjust: '112%' };
 const chineseGlyph = /\p{Script=Han}|[\u3000-\u303f\uff01-\uff60]/u;
+const markdownSyntax = /[*_`~\\[<!&]|^ {0,3}(?:[#>+=-]|[0-9]+[.)])|^(?: {4}|\t)/m;
+let markdownModule;
 let wenkaiIndex;
 let localWenkai;
 let patrickHand;
@@ -171,7 +173,7 @@ export function layoutMarginNotes(notes, pageWidth, pageHeight, transform, measu
     // Until the browser measures the text, treat the entire card as occupied.
     const inkBottom = Math.min(height, measured?.inkBottom ?? height);
     projected.push({ ...note, key, height, inkBottom, measured: Boolean(measured),
-      anchorX: anchor.x * paperWidth / transform.viewWidth, anchorY: anchor.y * pageHeight / transform.viewHeight,
+      anchorY: anchor.y * pageHeight / transform.viewHeight,
       preferredSide: noteSide(annotation, pageWidth) });
   }
   projected.sort((left, right) => left.anchorY - right.anchorY || left.key.localeCompare(right.key));
@@ -212,12 +214,31 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     const signature = useMemo(() => marginPageSignature(pageNotes), [pageNotes]);
     const cacheKey = `${page.pageIndex}:${viewRotation}:${fontSize}`;
     const saved = marginCache.entries[cacheKey];
-    const cached = hasNotes && saved?.signature === signature && saved.rotation === rotation &&
+    const cached = hasNotes && saved?.signature === signature && !saved.stale && saved.rotation === rotation &&
       saved.width === page.width && saved.height === page.height && saved.cards.length === pageNotes.length
       ? saved : null;
     const chinese = useMemo(() => [...new Set(pageNotes.flatMap(note =>
       Array.from(note.text).filter(glyph => chineseGlyph.test(glyph))))].sort().join(''), [pageNotes]);
     const fontReady = fonts?.chinese === chinese;
+    const hasMarkdown = useMemo(() => pageNotes.some(note => markdownSyntax.test(note.text)), [pageNotes]);
+    const [renderMarkdown, setRenderMarkdown] = useState(null);
+    const markdownReady = !hasMarkdown || renderMarkdown !== null;
+    useEffect(() => {
+      if (!hasMarkdown || renderMarkdown) return;
+      let cancelled = false;
+      markdownModule ??= import('./note-markdown.js').catch(error => {
+        console.warn(error);
+        markdownModule = undefined;
+        return { renderNoteMarkdown: (_, text) => text };
+      });
+      void markdownModule.then(({ renderNoteMarkdown }) => {
+        if (!cancelled) setRenderMarkdown(() => renderNoteMarkdown);
+      });
+      return () => { cancelled = true; };
+    }, [hasMarkdown, renderMarkdown]);
+    const noteBodies = useMemo(() => new Map(pageNotes.map(({ text }) => [
+      text, renderMarkdown && markdownSyntax.test(text) ? renderMarkdown(jsx, text) : text,
+    ])), [pageNotes, renderMarkdown]);
     const paperOffscreen = isPaperOffscreen(page, viewport);
     useEffect(() => {
       if (!hasNotes || !render) return;
@@ -275,16 +296,16 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     }, [hasNotes, render, pageId, rotation, revision, Boolean(cached), paperOffscreen]);
     const measureKey = `${cacheKey}:${signature}`;
     useLayoutEffect(() => {
-      if (!hasNotes || cached || !fontReady || !overlay.current) return;
+      if (!hasNotes || cached || !fontReady || !markdownReady || !overlay.current) return;
       const cards = [...overlay.current.querySelectorAll('.oc-margin-note')];
       const sizes = Object.fromEntries(cards.map(card => {
         const text = card.firstElementChild;
         return [card.dataset.noteKey, { height: card.offsetHeight, inkBottom: text.offsetTop + text.offsetHeight }];
       }));
       setMeasurements({ key: measureKey, sizes });
-    }, [hasNotes, Boolean(cached), fontReady, measureKey, page.height]);
+    }, [hasNotes, Boolean(cached), fontReady, markdownReady, measureKey, page.height]);
     const scanReady = paperScan?.rotation === rotation && paperScan.revision === revision;
-    const settled = hasNotes && fontReady && measurements?.key === measureKey && scanReady;
+    const settled = hasNotes && fontReady && markdownReady && measurements?.key === measureKey && scanReady;
     // Layout is in page units; scrolling and zooming only move the rendered result.
     const notes = useMemo(() => {
       if (cached) return cached.cards.map(({ index, ...card }) => {
@@ -300,8 +321,8 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       for (const note of notes) bounds[note.side] = Math.max(bounds[note.side], GAP + note.x + NOTE_WIDTH);
       const target = overlay.current;
       const indices = new Map(pageNotes.map((note, index) => [commentKey(note.annotation.ref), index]));
-      const cards = notes.map(({ key, side, x, top, height, anchorX, anchorY }) =>
-        ({ index: indices.get(key), side, x, top, height, anchorX, anchorY }));
+      const cards = notes.map(({ key, side, x, top, height }) =>
+        ({ index: indices.get(key), side, x, top, height }));
       const entry = { signature, bounds, cards, rotation, viewRotation, fontSize, width: page.width, height: page.height };
       const detail = { cacheKey, entry, persist: fonts.loaded && Boolean(paperScan.margins) };
       let cancelled = false;
@@ -322,60 +343,40 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
             className: 'oc-margin-note',
             'data-note-key': key,
             style: { width: NOTE_WIDTH, minHeight: Math.min(NOTE_WIDTH, maxHeight), maxHeight },
-            children: jsx('span', { children: text }),
+            children: jsx('span', { className: 'oc-note-body', children: noteBodies.get(text) }),
           }, key);
         }),
       });
     }
-    const children = notes.flatMap(note => {
+    const children = notes.map(note => {
       const { annotation, key, side, text } = note;
       const distance = GAP + note.x;
       const left = side === 'left'
         ? frame.left - (distance + NOTE_WIDTH) * zoom
         : frame.left + page.transform.viewWidth + distance * zoom;
       const ink = /^#[\da-f]{6}$/i.test(annotation.color) ? annotation.color : '#eabe53';
-      const position = {
-        top: frame.top + note.top * zoom,
-        transform: `scale(${zoom})`,
-        '--oc-note-ink': ink,
-      };
       const label = translate('openchamber.margin.open', { fallback: 'Open comment' });
-      const card = jsx('button', {
+      return jsx('button', {
         type: 'button',
         className: 'oc-margin-note',
         'data-note-key': key,
         title: `${text}\n\n${label}`,
         'aria-label': `${label}: ${text}`,
         style: {
-          ...position,
+          top: frame.top + note.top * zoom,
           left,
           width: NOTE_WIDTH,
           height: note.height,
+          transform: `scale(${zoom})`,
+          '--oc-note-ink': ink,
         },
         onClick: () => commands.select(annotation.ref),
-        children: jsx('span', { style: { visibility: fontReady ? undefined : 'hidden' }, children: text }),
-      }, key);
-      const cardY = Math.max(note.top + 10, Math.min(note.anchorY, note.top + note.height - 10));
-      const linkTop = Math.min(cardY, note.anchorY) - 1;
-      const edge = side === 'left' ? 0 : page.width;
-      const cardEdge = side === 'left' ? -distance : edge + distance;
-      const anchorEdge = distance >= 0 ? edge : note.anchorX;
-      const linkLeft = Math.min(cardEdge, anchorEdge);
-      const link = jsx('svg', {
-        className: 'oc-margin-note-link',
-        'aria-hidden': true,
-        width: Math.abs(cardEdge - anchorEdge),
-        height: Math.abs(cardY - note.anchorY) + 2,
-        style: { ...position, top: frame.top + linkTop * zoom,
-          left: frame.left + linkLeft * zoom },
-        children: jsx('line', {
-          x1: cardEdge - linkLeft,
-          x2: anchorEdge - linkLeft,
-          y1: cardY - linkTop,
-          y2: note.anchorY - linkTop,
+        children: jsx('span', {
+          className: 'oc-note-body',
+          style: { visibility: fontReady && markdownReady ? undefined : 'hidden' },
+          children: noteBodies.get(text),
         }),
-      }, `${key}:link`);
-      return [card, link];
+      }, key);
     });
     return jsx('div', { ref: overlay, children });
   };

@@ -21,6 +21,17 @@ function replaceOnce(source, original, replacement) {
 export const highlightGeometry = {
   name: 'embedpdf-highlight-geometry',
   setup(build) {
+    build.onLoad({ filter: /[/\\]@embedpdf[/\\]core[/\\]dist[/\\]index\.js$/ }, async ({ path }) => {
+      // Registering an engine fallback emits fonts.changed for every open PDF.
+      // It can request a repaint, but only a document transaction can dirty the file.
+      const source = replaceOnce(await readFile(path, 'utf8'),
+        'const changesDocument = (event) => event.type !== "stream.desynced"',
+        `const changesDocument = (event) =>
+  (event.type !== "fonts.changed" || !!event.origin.transaction) &&
+  event.type !== "stream.desynced"`);
+      return { contents: source, loader: 'js' };
+    });
+
     build.onLoad({ filter: /[/\\]@embedpdf[/\\]viewer[/\\]dist[/\\]chunks[/\\]annotation-style-[^/\\]+\.js$/ }, async ({ path }) => {
       // The bundled style editor does not expose a color palette option.
       // Keep black and white available for shapes and free text.

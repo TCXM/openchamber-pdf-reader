@@ -1,4 +1,4 @@
-export const MARGIN_CACHE_VERSION = 2;
+export const MARGIN_CACHE_VERSION = 3;
 
 export async function pdfLayoutIdentity(bytes) {
   if (globalThis.crypto?.subtle) {
@@ -33,5 +33,5 @@ export function readMarginCache(saved, identity, fingerprint) {
     typeof entry.signature === 'string' && Array.isArray(entry.cards) &&
     entry.cards.every(card => (card?.side === 'left' || card?.side === 'right') &&
       Number.isInteger(card.index) && card.index >= 0 && card.index < entry.cards.length &&
-      [card.x, card.top, card.height, card.anchorX, card.anchorY].every(Number.isFinite))));
+      [card.x, card.top, card.height].every(Number.isFinite))));
 }

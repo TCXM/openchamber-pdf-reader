@@ -1,6 +1,6 @@
 {
   "name": "openchamber-pdf-reader",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "private": true,
   "type": "module",
   "description": "Read and annotate PDFs in OpenChamber Files.",
@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@embedpdf/viewer": "3.4.0",
-    "@openchamber/sdk": "2.8.1"
+    "@openchamber/sdk": "2.8.1",
+    "markdown-it": "15.0.3"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
@@ -29,7 +30,9 @@
         {
           "id": "pdf-reader",
           "title": "PDF Reader",
-          "match": ["*.pdf"],
+          "match": [
+            "*.pdf"
+          ],
           "content": "binary",
           "entry": "dist/index.html"
         }

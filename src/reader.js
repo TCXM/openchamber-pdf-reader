@@ -3,7 +3,7 @@ import { ActionsToken, AnnotationToken, CommandsToken, DocumentsToken, RenderTok
 import { connectHost, GUEST_FILE_EDITOR_CONTENT_MAX } from '@openchamber/sdk';
 import { highlightDefaults } from './annotation-colors.js';
 import { commentKey, inlineCommentSurface, inlineCommentTarget } from './inline-comment.js';
-import { MARGIN_NOTE_LAYOUT_EVENT } from './margin-notes.js';
+import { MARGIN_NOTE_LAYOUT_EVENT, marginNotesOf } from './margin-notes.js';
 import { MARGIN_CACHE_VERSION, marginCacheBounds, pdfLayoutIdentity, readMarginCache } from './margin-note-cache.js';
 import { canRestore, isPaperOffscreen, readingPositionKey, rememberReadingPosition, savedCanvas } from './reading-position.js';
 import viewerControlsCss from './viewer-controls.css';
@@ -428,7 +428,26 @@ function watchMarginFrame(state, viewer, stage, render) {
     const indices = new Set(pages.map(ref => viewer.documents.getPageIndex(ref)));
     const affected = Object.keys(marginCache.entries).filter(key => indices.has(Number(key.split(':', 1)[0])));
     if (!affected.length) return;
-    for (const key of affected) delete marginCache.entries[key];
+    // Keep the old extents until the replacement layout is ready. Shrinking
+    // the stage here would clamp a camera looking at the notes back to paper.
+    for (const key of affected) {
+      marginCache.entries[key] = { ...marginCache.entries[key], stale: true, persist: false };
+    }
+    persistMarginCache(state);
+  });
+  const stopWatchingNotes = viewer.watch(() => {
+    const annotations = viewer.tryGet(AnnotationToken);
+    return annotations ? marginNotesOf(annotations.comments.listThreads()) : null;
+  }, notes => {
+    if (!notes) return;
+    const pagesWithNotes = new Set(notes.map(note => viewer.documents.getPageIndex(note.annotation.ref.page)));
+    let removed = false;
+    for (const key of Object.keys(marginCache.entries)) {
+      if (pagesWithNotes.has(Number(key.split(':', 1)[0]))) continue;
+      delete marginCache.entries[key];
+      removed = true;
+    }
+    if (!removed) return;
     openingCanvas = null;
     updateFrame();
     persistMarginCache(state);
@@ -437,6 +456,7 @@ function watchMarginFrame(state, viewer, stage, render) {
     stopped = true;
     stopWatching();
     stopInvalidation();
+    stopWatchingNotes();
     element.removeEventListener(MARGIN_NOTE_LAYOUT_EVENT, onLayout);
   };
 }
