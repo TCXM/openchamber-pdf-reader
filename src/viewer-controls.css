@@ -11,8 +11,8 @@
 }
 
 .oc-margin-note {
-  --oc-note-paper: color-mix(in srgb, var(--oc-note-ink) 46%, #fff8e8);
-  --oc-note-marker: color-mix(in srgb, var(--oc-note-ink) 76%, var(--oc-note-paper));
+  --oc-note-ink: #eabe53;
+  --oc-note-paper: color-mix(in srgb, var(--oc-note-ink) 20%, white);
   --oc-note-accent: color-mix(in srgb, var(--oc-note-ink) 34%, #3d2b21);
   --oc-note-rule: color-mix(in srgb, var(--oc-note-accent) 42%, var(--oc-note-paper));
   position: absolute;
@@ -29,7 +29,7 @@
   border-radius: 6px;
   color: #342c22;
   box-shadow: 0 1px 2px #17120d2b, 0 3px 7px #17120d20;
-  font: 400 var(--oc-margin-note-font-size, 12px)/1.4 "Patrick Hand", "LXGW WenKai Lite", var(--oc-pdf-panel-font, system-ui);
+  font: 400 var(--oc-margin-note-font-size, 12px)/1.4 "Lora", "LXGW WenKai Lite", var(--oc-pdf-panel-font, system-ui);
   text-align: start;
 }
 
@@ -40,11 +40,7 @@
 }
 
 .oc-note-body strong {
-  font-weight: inherit;
-  background: linear-gradient(transparent 49%, var(--oc-note-marker) 49%, var(--oc-note-marker) 88%, transparent 95%);
-  border-radius: 0.14em 0.28em 0.1em 0.2em;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  font-weight: 700;
 }
 
 .oc-note-body :is(.oc-note-heading, .oc-note-paragraph, .oc-note-quote, .oc-note-list, .oc-note-code-block, .oc-note-rule) {
@@ -117,9 +113,13 @@
 }
 
 [part~="inline-comment"] {
-  width: min(280px, calc(100vw - 24px));
-  max-height: 45vh;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(540px, 70vh);
+  max-height: min(540px, 70dvh);
+  overflow: hidden;
   padding: 8px;
   border: 1px solid var(--epdf-border);
   border-radius: 8px;
@@ -129,16 +129,40 @@
   font: 13px/1.4 var(--epdf-font, system-ui);
 }
 
-[part~="inline-comment"] textarea {
-  display: block;
-  width: 100%;
+.oc-inline-comment-editor {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+
+.oc-inline-comment-editor > * {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
   padding: 5px 6px;
-  resize: vertical;
   border: 1px solid var(--epdf-border);
   border-radius: 5px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.oc-inline-comment-editor > [aria-hidden] {
+  visibility: hidden;
+  overflow: hidden;
+}
+
+.oc-inline-comment-editor textarea {
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  overflow: auto;
+  overscroll-behavior: contain;
   background: var(--epdf-surface);
   color: inherit;
-  font: inherit;
+}
+
+@media (pointer: coarse) and (max-width: 600px) {
+  .oc-inline-comment-editor { font-size: 16px; }
 }
 
 [part~="inline-comment"] p {
@@ -150,6 +174,7 @@
 .oc-inline-comment-heading,
 .oc-inline-comment-actions {
   display: flex;
+  flex: none;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
@@ -157,7 +182,18 @@
 
 .oc-inline-comment-heading { margin-bottom: 4px; }
 .oc-inline-comment-actions { margin-top: 4px; justify-content: flex-end; }
-.oc-inline-comment-replies { border-top: 1px solid var(--epdf-border); margin-top: 4px; }
+[part~="inline-comment"] > p,
+.oc-inline-comment-replies {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.oc-inline-comment-replies {
+  max-height: 18vh;
+  border-top: 1px solid var(--epdf-border);
+  margin-top: 4px;
+}
 
 [part~="inline-comment"] button {
   padding: 2px 6px;

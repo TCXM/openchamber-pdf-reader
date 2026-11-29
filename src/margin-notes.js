@@ -1,26 +1,27 @@
 import { commentKey } from './inline-comment.js';
+import { annotationColors, highlightColors } from './annotation-colors.js';
 import { blankInset, scanPaperMargins } from './paper-margins.js';
 import { isPaperOffscreen } from './reading-position.js';
 
 const GAP = 8;
-const NOTE_WIDTH = 128;
+const NOTE_WIDTHS = [128, 160, 192, 224, 256];
+const MIN_NOTE_SIZE = NOTE_WIDTHS[0];
 const MAX_NOTE_HEIGHT = 280;
 const OVERLAP_LIMIT = 0.2;
-const COLUMN_STEP = NOTE_WIDTH + 16;
+const COLUMN_GAP = 16;
 const STAGGER = [0, 13, 5, 22, 9, 17];
 export const MARGIN_NOTE_LAYOUT_EVENT = 'oc-pdf-margin-note-layout';
 const EMPTY = [];
 const notesByThreadList = new WeakMap();
 const noteFonts = new Map();
 const WENKAI = 'LXGW WenKai Lite';
-const PATRICK_HAND = 'Patrick Hand';
-const patrickDescriptors = { unicodeRange: 'U+0000-024F, U+1E00-1EFF', sizeAdjust: '112%' };
+const latinDescriptors = { unicodeRange: 'U+0000-024F, U+1E00-1EFF' };
 const chineseGlyph = /\p{Script=Han}|[\u3000-\u303f\uff01-\uff60]/u;
 const markdownSyntax = /[*_`~\\[<!&]|^ {0,3}(?:[#>+=-]|[0-9]+[.)])|^(?: {4}|\t)/m;
 let markdownModule;
 let wenkaiIndex;
 let localWenkai;
-let patrickHand;
+let lora;
 
 async function loadLocalNoteFont(family, names, descriptors) {
   try {
@@ -33,11 +34,11 @@ async function loadLocalNoteFont(family, names, descriptors) {
   }
 }
 
-function loadPatrickHand() {
-  patrickHand ??= loadLocalNoteFont(PATRICK_HAND, ['PatrickHand-Regular', 'Patrick Hand Regular', 'Patrick Hand'],
-    patrickDescriptors).then(found => found || loadNoteFont(PATRICK_HAND, 'PatrickHand-Regular', patrickDescriptors));
-  return patrickHand.then(loaded => {
-    if (!loaded) patrickHand = undefined;
+function loadLora() {
+  lora ??= loadLocalNoteFont('Lora', ['Lora-Regular', 'Lora Regular', 'Lora'], latinDescriptors)
+    .then(found => found || loadNoteFont('Lora', 'Lora-Variable', latinDescriptors));
+  return lora.then(loaded => {
+    if (!loaded) lora = undefined;
     return loaded;
   });
 }
@@ -103,12 +104,8 @@ export function marginNotesOf(threads) {
   return notes;
 }
 
-function noteSide(annotation, pageWidth) {
-  return annotation.rect.x + annotation.rect.width / 2 < pageWidth / 2 ? 'left' : 'right';
-}
-
 function placeNote(note, lanes, pageWidth, pageHeight, index, margins) {
-  const { height, anchorY, preferredSide } = note;
+  const { width, height, anchorX, anchorY } = note;
   const lastTop = pageHeight - height;
   const stagger = STAGGER[index % STAGGER.length];
   const target = anchorY - height / 2 + Math.round(stagger / 2);
@@ -117,32 +114,39 @@ function placeNote(note, lanes, pageWidth, pageHeight, index, margins) {
     const candidates = [[stagger, target], [stagger, 0], [stagger, lastTop]];
     let outer = 0;
     for (const other of placed) {
-      const x = Math.floor(Math.max(0, other.x) / COLUMN_STEP) * COLUMN_STEP + stagger;
+      const x = Math.max(0, other.x);
       const shift = x === other.x ? x + 13 : x;
       const bottom = other.top + other.height;
       const blankTop = other.top + other.inkBottom + 4;
-      const allowed = Math.min(height, other.height) * OVERLAP_LIMIT * NOTE_WIDTH / (NOTE_WIDTH - Math.abs(shift - other.x));
+      const allowed = Math.min(width * height, other.width * other.height) * OVERLAP_LIMIT /
+        Math.min(width, other.width);
+      const beyond = other.x + other.width + COLUMN_GAP;
       candidates.push([x, target], [x, other.top - height - GAP], [x, bottom + GAP],
         [shift, Math.max(blankTop, bottom - allowed)],
-        [other.x + COLUMN_STEP, target]);
-      outer = Math.max(outer, other.x + COLUMN_STEP);
+        [beyond, target]);
+      outer = Math.max(outer, beyond);
     }
     candidates.push([outer + stagger, target]);
     for (const [offset, candidate] of candidates) {
       const top = Math.max(0, Math.min(lastTop, candidate));
-      const inset = note.measured && offset < COLUMN_STEP
-        ? blankInset(margins, side, top, height, pageWidth, pageHeight)
+      const inset = note.measured && offset < MIN_NOTE_SIZE + COLUMN_GAP
+        ? Math.min(pageWidth / 2, blankInset(margins, side, top, height, pageWidth, pageHeight))
         : 0;
       const offsets = inset > GAP ? [offset - inset, offset] : [offset];
       for (const x of offsets) {
-        let cost = Math.abs(top - target) + x * 0.32 + (side === preferredSide ? 0 : 50);
+        const left = side === 'left' ? -GAP - x - width : pageWidth + GAP + x;
+        const dx = Math.max(0, left - anchorX, anchorX - (left + width));
+        const dy = Math.max(0, top - anchorY, anchorY - (top + height));
+        // Distance to the paper is primary. Prefer vertical alignment when
+        // several spots leave the anchor equally close to a card edge.
+        let cost = Math.hypot(dx, dy) + Math.abs(top - target) * 0.15;
         for (const other of placed) {
-          const across = NOTE_WIDTH - Math.abs(x - other.x);
+          const across = Math.min(x + width, other.x + other.width) - Math.max(x, other.x);
           const down = Math.min(top + height, other.top + other.height) - Math.max(top, other.top);
           if (across <= 0 || down <= 0) continue;
           // Later papers sit on top. They may only touch the bottom blank area of earlier papers.
           if (Math.abs(x - other.x) < 8 || top < other.top + other.inkBottom + 4 ||
-              across * down > NOTE_WIDTH * Math.min(height, other.height) * OVERLAP_LIMIT + 1e-6) {
+              across * down > Math.min(width * height, other.width * other.height) * OVERLAP_LIMIT + 1e-6) {
             cost = Infinity;
             break;
           }
@@ -159,25 +163,45 @@ function placeNote(note, lanes, pageWidth, pageHeight, index, margins) {
 export function layoutMarginNotes(notes, pageWidth, pageHeight, transform, measurements = {}, paperWidth = pageWidth, margins) {
   if (!(pageHeight > 0)) return EMPTY;
   const maxHeight = Math.min(MAX_NOTE_HEIGHT, pageHeight);
-  const minHeight = Math.min(NOTE_WIDTH, maxHeight);
+  const minHeight = Math.min(MIN_NOTE_SIZE, maxHeight);
   const lanes = { left: [], right: [] };
   const projected = [];
   for (const note of notes) {
     const { annotation } = note;
     const { rect } = annotation;
     const anchor = transform.pageToView({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-    if (!Number.isFinite(anchor.y)) continue;
+    if (!Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) continue;
     const key = commentKey(annotation.ref);
     const measured = measurements[key];
     const height = Math.max(minHeight, Math.min(maxHeight, measured?.height ?? minHeight));
     // Until the browser measures the text, treat the entire card as occupied.
     const inkBottom = Math.min(height, measured?.inkBottom ?? height);
-    projected.push({ ...note, key, height, inkBottom, measured: Boolean(measured),
-      anchorY: anchor.y * pageHeight / transform.viewHeight,
-      preferredSide: noteSide(annotation, pageWidth) });
+    const width = measured?.width ?? MIN_NOTE_SIZE;
+    projected.push({ ...note, key, width, height, inkBottom, measured: Boolean(measured),
+      anchorX: anchor.x * paperWidth / transform.viewWidth,
+      anchorY: anchor.y * pageHeight / transform.viewHeight });
   }
   projected.sort((left, right) => left.anchorY - right.anchorY || left.key.localeCompare(right.key));
   return projected.map((note, index) => placeNote(note, lanes, paperWidth, pageHeight, index, margins));
+}
+
+function measureNoteCards(cards) {
+  const sizes = {};
+  let pending = cards;
+  for (const width of NOTE_WIDTHS) {
+    for (const card of pending) card.style.width = `${width}px`;
+    pending = pending.filter(card => {
+      const body = card.firstElementChild;
+      const inkBottom = body.offsetTop + body.offsetHeight;
+      const height = card.offsetHeight;
+      sizes[card.dataset.noteKey] = { width, height, inkBottom };
+      // Grow wide before growing tall. Check the full text box even when
+      // the preview is clipped by the page-height limit.
+      return inkBottom + body.offsetTop > Math.min(MIN_NOTE_SIZE, height);
+    });
+    if (!pending.length) break;
+  }
+  return sizes;
 }
 
 export function marginPageSignature(notes) {
@@ -247,7 +271,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       const load = () => {
         if (frame !== undefined || (!paperOffscreen && render.getPictureState(pageRef, 'stage').status !== 'ready')) return;
         frame = requestAnimationFrame(() => {
-          void Promise.all([loadPatrickHand(), loadWenkaiFor(chinese)]).then(results => {
+          void Promise.all([loadLora(), loadWenkaiFor(chinese)]).then(results => {
             if (!cancelled) setFonts({ chinese, loaded: results.every(Boolean) });
           });
         });
@@ -294,15 +318,11 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
         stopPicture();
       };
     }, [hasNotes, render, pageId, rotation, revision, Boolean(cached), paperOffscreen]);
-    const measureKey = `${cacheKey}:${signature}`;
+    const measureKey = `${cacheKey}:${page.height}:${signature}`;
     useLayoutEffect(() => {
       if (!hasNotes || cached || !fontReady || !markdownReady || !overlay.current) return;
       const cards = [...overlay.current.querySelectorAll('.oc-margin-note')];
-      const sizes = Object.fromEntries(cards.map(card => {
-        const text = card.firstElementChild;
-        return [card.dataset.noteKey, { height: card.offsetHeight, inkBottom: text.offsetTop + text.offsetHeight }];
-      }));
-      setMeasurements({ key: measureKey, sizes });
+      setMeasurements({ key: measureKey, sizes: measureNoteCards(cards) });
     }, [hasNotes, Boolean(cached), fontReady, markdownReady, measureKey, page.height]);
     const scanReady = paperScan?.rotation === rotation && paperScan.revision === revision;
     const settled = hasNotes && fontReady && markdownReady && measurements?.key === measureKey && scanReady;
@@ -318,11 +338,11 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     useLayoutEffect(() => {
       if (!notes.length || cached) return;
       const bounds = { left: 0, right: 0 };
-      for (const note of notes) bounds[note.side] = Math.max(bounds[note.side], GAP + note.x + NOTE_WIDTH);
+      for (const note of notes) bounds[note.side] = Math.max(bounds[note.side], GAP + note.x + note.width);
       const target = overlay.current;
       const indices = new Map(pageNotes.map((note, index) => [commentKey(note.annotation.ref), index]));
-      const cards = notes.map(({ key, side, x, top, height }) =>
-        ({ index: indices.get(key), side, x, top, height }));
+      const cards = notes.map(({ key, side, x, top, width, height }) =>
+        ({ index: indices.get(key), side, x, top, width, height }));
       const entry = { signature, bounds, cards, rotation, viewRotation, fontSize, width: page.width, height: page.height };
       const detail = { cacheKey, entry, persist: fonts.loaded && Boolean(paperScan.margins) };
       let cancelled = false;
@@ -342,7 +362,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
           return jsx('button', {
             className: 'oc-margin-note',
             'data-note-key': key,
-            style: { width: NOTE_WIDTH, minHeight: Math.min(NOTE_WIDTH, maxHeight), maxHeight },
+            style: { width: MIN_NOTE_SIZE, minHeight: Math.min(MIN_NOTE_SIZE, maxHeight), maxHeight },
             children: jsx('span', { className: 'oc-note-body', children: noteBodies.get(text) }),
           }, key);
         }),
@@ -352,9 +372,15 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       const { annotation, key, side, text } = note;
       const distance = GAP + note.x;
       const left = side === 'left'
-        ? frame.left - (distance + NOTE_WIDTH) * zoom
+        ? frame.left - (distance + note.width) * zoom
         : frame.left + page.transform.viewWidth + distance * zoom;
-      const ink = /^#[\da-f]{6}$/i.test(annotation.color) ? annotation.color : '#eabe53';
+      const isHighlight = annotation.subtype === 'highlight';
+      const fallback = isHighlight ? highlightColors[0] : '#eabe53';
+      const color = /^#[\da-f]{6}$/i.test(annotation.color) ? annotation.color.toLowerCase() : fallback;
+      const ink = isHighlight ? annotationColors[highlightColors.indexOf(color)] ?? color : color;
+      // Older highlights store saturated ink and rely on opacity to look pale on white.
+      const opacity = annotation.opacity ?? 1;
+      const highlightPaper = opacity < 1 ? `color-mix(in srgb, ${color} ${opacity * 100}%, white)` : color;
       const label = translate('openchamber.margin.open', { fallback: 'Open comment' });
       return jsx('button', {
         type: 'button',
@@ -365,12 +391,19 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
         style: {
           top: frame.top + note.top * zoom,
           left,
-          width: NOTE_WIDTH,
+          width: note.width,
           height: note.height,
           transform: `scale(${zoom})`,
           '--oc-note-ink': ink,
+          '--oc-note-paper': isHighlight ? highlightPaper : undefined,
         },
-        onClick: () => commands.select(annotation.ref),
+        // The stage reprojects this page-space box as the camera moves.
+        onClick: () => commands.openComment(annotation.ref, page.transform.viewToPageRect({
+          x: left - frame.left,
+          y: note.top * zoom,
+          width: note.width * zoom,
+          height: note.height * zoom,
+        })),
         children: jsx('span', {
           className: 'oc-note-body',
           style: { visibility: fontReady && markdownReady ? undefined : 'hidden' },

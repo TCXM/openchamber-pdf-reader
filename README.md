@@ -8,9 +8,9 @@ Read papers in **OpenChamber Files**, leave handwritten-style sticky notes besid
 
 ## Notes that read like notes
 
-Write a short thought or use Markdown for longer notes. `**Bold text**` becomes a highlighter stroke that matches the paper's color. Headings, lists, quotes, italics, and inline code stay legible on the small cards, with handwritten-style type for both Chinese and English.
+Write a short thought or use Markdown for longer notes. Use `**bold text**` to emphasize a phrase. Headings, lists, quotes, italics, and inline code stay legible on the small cards, with handwritten-style Chinese and a restrained serif for English.
 
-The notes can sit on blank page margins or spread outward onto the canvas. They zoom with the PDF, and the reader remembers the last view even if you stop in the notes area. Click a note to edit its comment; the original Markdown is saved in the PDF.
+The notes can sit on blank page margins or spread outward onto the canvas. They zoom with the PDF, and the reader remembers the last view even if you stop in the notes area. With the Comments sidebar closed, clicking a note opens its editor beside the note. The editor grows with the text, and the original Markdown is saved in the PDF.
 
 ## From paper to chat
 
@@ -40,16 +40,24 @@ In **Settings → Extensions**, add the absolute path to the built checkout to t
 - Use **Annotate** for highlights, comments, text and ink, or **Shapes** to mark a figure. **Comments** lists annotations with comments and takes you to the relevant page.
 - With **Comments** closed, selecting a text markup with a comment opens its comment beside the annotation. To add one to a text markup, use the floating **Comment** icon. Edit in place and choose **Save** or press `Ctrl+Enter` / `Cmd+Enter`.
 - **View Controls → Margin notes** toggles the sticky notes. **Note text size** changes their type size independently of the PDF.
-- For sticky notes, the reader prefers [LXGW WenKai Lite](https://github.com/lxgw/LxgwWenKai-Lite) (or LXGW WenKai) and [Patrick Hand](https://fonts.google.com/specimen/Patrick+Hand) installed on the device displaying OpenChamber. If a font is unavailable there, the reader loads the bundled font as needed.
+- Sticky notes use [Lora](https://fonts.google.com/specimen/Lora) for English and [LXGW WenKai Lite](https://github.com/lxgw/LxgwWenKai-Lite) for Chinese. The reader prefers fonts installed on the device displaying OpenChamber (including standard LXGW WenKai) and loads bundled fonts as needed.
 - When OpenChamber's file auto-save is on, annotations are saved as you make them. With auto-save off, use OpenChamber's file toolbar or `Ctrl+S` / `Cmd+S`. Annotations are stored in the PDF itself.
-- Select text in pointer mode or click an existing note, then use the **Ask AI** icon in the floating toolbar. It puts the text, file path and PDF page number into the current chat draft without sending it.
+- Select text in pointer mode or click an existing comment annotation on the PDF, then use the **Ask AI** icon in the floating toolbar. It puts the text, file path and PDF page number into the current chat draft without sending it.
 
 OpenChamber 2.8.1 limits file-editor transfers to 20 MB. Files beyond the limit use OpenChamber's normal handling. Saving fails if annotations push an edited PDF over that limit.
 
 Text quotes use the PDF's text layer. Formula layout and symbols may be lost when copied as plain text.
 
+## PDF tools for AI
+
+The extension also bundles an OpenCode v2 plugin. After allowing the OpenCode plugin contribution in **Settings → Extensions**, the agent can use `pdf_reader_list` to read annotations and replies, `pdf_reader_find` to locate a quote, and `pdf_reader_apply` to apply a batch of edits. No separate script or background service is required.
+
+For example: “In `papers/survey.pdf`, highlight the sentence on page 3 that starts with ‘We evaluate’, and add a Markdown note about the benchmark.” Text markup requires a unique quote on the given page; highlights use the same thin line geometry and pale colors as the reader. The tools also support underlines, strikethroughs, squiggles, sticky comments, free text, callouts, rectangles, ellipses, lines, arrows, polygons, polylines, ink, and web links, plus editing text or color, replying, and deleting.
+
+The tools work on saved PDFs in the current workspace. Geometry uses unrotated PDF points from the top-left of the page. Batch edits are saved to the original PDF and require its current revision and OpenCode edit permission. Save any open edits first: the tools cannot see unsaved edits in a reader window.
+
 ## Third-party notices
 
 The viewer bundles [EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer), [markdown-it](https://github.com/markdown-it/markdown-it), and Droid Sans Fallback for CJK text annotations. The font is from Debian's `fonts-droid-fallback` package and is licensed under Apache-2.0; see [`assets/DroidSansFallback.NOTICE.txt`](assets/DroidSansFallback.NOTICE.txt). The build includes dependency notices in `dist/THIRD_PARTY_LICENSES.txt`.
 
-Sticky-note fonts are distributed under the SIL Open Font License 1.1: [LXGW WenKai Lite](assets/LXGWWenKaiLite.OFL.txt) v1.530 (subsetted for web delivery) and [Patrick Hand](assets/PatrickHand.OFL.txt).
+Sticky-note fonts are distributed under the SIL Open Font License 1.1: [LXGW WenKai Lite](assets/LXGWWenKaiLite.OFL.txt) v1.530 (subsetted for web delivery) and [Lora](assets/Lora.OFL.txt).

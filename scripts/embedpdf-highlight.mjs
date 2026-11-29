@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { annotationColors } from '../src/annotation-colors.js';
+import { annotationColors, highlightColors } from '../src/annotation-colors.js';
 
 const inlineCommentModule = fileURLToPath(new URL('../src/inline-comment.js', import.meta.url));
 const marginNotesModule = fileURLToPath(new URL('../src/margin-notes.js', import.meta.url));
@@ -35,7 +35,7 @@ export const highlightGeometry = {
     build.onLoad({ filter: /[/\\]@embedpdf[/\\]viewer[/\\]dist[/\\]chunks[/\\]annotation-style-[^/\\]+\.js$/ }, async ({ path }) => {
       // The bundled style editor does not expose a color palette option.
       // Keep black and white available for shapes and free text.
-      const source = replaceOnce(await readFile(path, 'utf8'), `[
+      let source = replaceOnce(await readFile(path, 'utf8'), `[
   "#000000",
   "#5f6368",
   "#e44234",
@@ -49,6 +49,19 @@ export const highlightGeometry = {
   "#a0522d",
   "#ffffff"
 ]`, JSON.stringify([...annotationColors, '#000000', '#ffffff']));
+      source = replaceOnce(source, 'function he({ value: e, onSelect: a, allowTransparent: n }) {',
+        'function he({ value: e, onSelect: a, allowTransparent: n, colors = re }) {');
+      source = replaceOnce(source, 'children: [re.map((s) =>', 'children: [colors.map((s) =>');
+      source = replaceOnce(source, 'function Ne({ spec: e, values: a, mixed: n, onChange: r, onChangeEach: s }) {',
+        'function Ne({ spec: e, values: a, mixed: n, onChange: r, onChangeEach: s, highlight }) {');
+      source = replaceOnce(source, '          allowTransparent: e.allowsNone,\n          onSelect: (l) => r({ [e.key]: l === "transparent" ? null : l })',
+        `          allowTransparent: e.allowsNone,
+          colors: highlight && e.key === "color" ? ${JSON.stringify(highlightColors)} : undefined,
+          onSelect: (l) => r(highlight && e.key === "color"
+            ? { color: l, opacity: 1 }
+            : { [e.key]: l === "transparent" ? null : l })`);
+      source = replaceOnce(source, '        onChangeEach: E\n      }, u.key)',
+        '        onChangeEach: E,\n        highlight: f ? l.length > 0 && l.every(annotation => annotation.subtype === "highlight") : s === "highlight"\n      }, u.key)');
       return { contents: source, loader: 'js' };
     });
 
@@ -268,12 +281,14 @@ const OcMarginNotes = createMarginNotes(
   { useState: T, useRef: k, useLayoutEffect: I, useEffect: E, useMemo: F },
   select => ae(ye, select, [], qe),
   () => {
-    const annotations = ee(ye), commands = Se(), shell = ee(j), documents = H(Te);
+    const annotations = ee(ye), shell = ee(j), documents = H(Te);
     return {
       pageWidth: ref => documents.getPage(ref)?.size.width,
-      select: ref => {
+      openComment: (ref, bounds) => {
         annotations?.selection.select([ref]);
-        if (!shell?.isOpen("comments")) void commands.execute("annotation:comment");
+        if (!shell?.isOpen("comments")) shell?.open(inlineCommentSurface, {
+          props: { ref: commentKey(ref), noteAnchor: { page: ref.page, bounds } }
+        });
       }
     };
   },
@@ -282,6 +297,10 @@ const OcMarginNotes = createMarginNotes(
   () => ee(on)
 );
 function dg({`);
+      // Keep page content and sticky-note z-indices below the stage's later
+      // overlay siblings (comment editors, toolbars and menus).
+      source = replaceOnce(source, 'i("div", { style: { position: "absolute", ...c.outer },',
+        'i("div", { style: { position: "absolute", ...c.outer, isolation: o.getLensId() === "stage" ? "isolate" : undefined },');
       source = replaceOnce(source, '    a?.(u)\n  ] }) });',
         '    a?.(u),\n    o.getLensId() === "stage" ? i(OcMarginNotes, { page: t, frame: n, zoom: o.getCamera().zoom, viewRotation: o.getSettings().viewRotation, viewport: o.getViewportSize() }) : null\n  ] }) });');
       source = replaceOnce(source, '            frame: _,\n            stage: c,',
@@ -289,6 +308,10 @@ function dg({`);
               ? { ..._, left: _.left * c.getCamera().zoom, right: _.right * c.getCamera().zoom }
               : _,
             stage: c,`);
+      // Files already handles device safe areas outside the guest iframe.
+      // EmbedPDF's edge detection sees the iframe viewport, not the device screen.
+      source = replaceOnce(source, '    style: Qc(v),',
+        '    style: window.parent === window ? Qc(v) : undefined,');
       // Mark the main stage separately from thumbnails and dialogs.
       source = replaceOnce(source,
         'className: "h-full w-full",\n                    style: {\n                      background: "var(--epdf-canvas)",',
@@ -302,7 +325,7 @@ function dg({`);
         'height: t.height,\n        background: "var(--oc-pdf-paper, #fff)",\n        zIndex: e.z');
       source = replaceOnce(source, 'function vy() {', `\
 import { createInlineComment, inlineCommentTarget, inlineCommentSurface, commentKey } from ${JSON.stringify(inlineCommentModule)};
-const InlineComment = createInlineComment(i, T, k, E);
+const InlineComment = createInlineComment(i, T, k, E, I);
 function vy() {`);
       source = replaceOnce(source, 'r = Ng((a) => a.selected);\n  return E(() => {', `\
 r = Ng((a) => a.selected);
@@ -316,16 +339,20 @@ r = Ng((a) => a.selected);
   const writable = ae(ze, (commands) => !commands.isCategoryDisabled("comments.writing"), false);
   const key = thread && commentKey(thread.root.ref);
   const explicit = inline.isOpen && inline.props.ref === key;
+  const noteAnchor = explicit ? inline.props.noteAnchor : null;
+  const viewport = fc().projector.view();
   E(() => {
     if (inline.isOpen && (!explicit || sidebar.isOpen)) inline.close();
   }, [inline.isOpen, explicit, sidebar.isOpen]);
   const card = !sidebar.isOpen && thread && comments
     ? i(InlineComment, {
-        thread, comments, writable, explicit, close: inline.close,
+        thread, comments, writable, focusRequest: explicit ? inline.props : null, close: inline.close,
         label: (english, chinese) => /^zh(?:-|$)/i.test(document.documentElement.lang) ? chinese : english
       }, key)
     : null;
   return E(() => {`);
+      source = replaceOnce(source, '!t || !n ? null : /* @__PURE__ */ i(Ig, {',
+        'noteAnchor && card && !o.isOpen ? i(Vo, { anchor: noteAnchor, placement: viewport?.width < 600 ? "bottom" : "right-start", gap: 10, children: card }) : !t || !n ? null : i(Ig, {');
       source = replaceOnce(source, 'children: o.isOpen ? /* @__PURE__ */ i(by, { onClose: o.close }) : /* @__PURE__ */ i(ei, {\n      bar: t,\n      view: n,\n      label: e("commands.annotate.strip")\n    })', `\
 children: o.isOpen ? i(by, { onClose: o.close }) : i("div", {
       className: "oc-annotation-overlay",

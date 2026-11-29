@@ -10,9 +10,14 @@ export const annotationColors = [
   '#aaaaaa', // Gray
 ];
 
-// The PDF stays light in both Original and Sepia, regardless of the UI theme.
+// Store the light color itself so PDF readers that rebuild the appearance
+// from /C don't show the original saturated swatch at full strength.
+export const highlightColors = annotationColors.map(color => `#${color.slice(1).match(/../g)
+  .map(channel => Math.round(255 * 0.6 + Number.parseInt(channel, 16) * 0.4).toString(16).padStart(2, '0'))
+  .join('')}`);
+
 export const highlightDefaults = {
-  color: annotationColors[0],
-  opacity: 0.4,
+  color: highlightColors[0],
+  opacity: 1,
   blendMode: 'multiply',
 };

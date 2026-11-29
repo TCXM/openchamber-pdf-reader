@@ -6,7 +6,8 @@ import { build } from 'esbuild';
 import packedPdfium from '@embedpdf/engine-runtime-wasm32/wasm-inline';
 import { highlightGeometry } from './embedpdf-highlight.mjs';
 
-const manifest = parseManifest(JSON.parse(await readFile('package.json', 'utf8')));
+const packageInfo = JSON.parse(await readFile('package.json', 'utf8'));
+const manifest = parseManifest(packageInfo);
 if (!manifest.ok) throw new Error(manifest.message);
 
 const output = 'dist';
@@ -40,6 +41,27 @@ const { metafile } = await build({
   legalComments: 'linked',
 });
 
+const agent = await build({
+  entryPoints: ['src/agent-tools.js'],
+  outfile: join(output, 'opencode', 'index.js'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+  plugins: [highlightGeometry],
+  banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+  minify: true,
+  metafile: true,
+  legalComments: 'linked',
+});
+await writeFile(join(output, 'opencode', 'package.json'), JSON.stringify({
+  name: 'openchamber-pdf-reader-tools',
+  version: packageInfo.version,
+  private: true,
+  type: 'module',
+  exports: { '.': './index.js' },
+}));
+
 for (const file of ['index.html', 'style.css', 'pdf.svg']) {
   await copyFile(join('src', file), join(output, file));
 }
@@ -50,11 +72,11 @@ const cjkFont = await readFile(join('assets', 'DroidSansFallbackFull.ttf'));
 // The extension host serves JSON but does not serve raw font files.
 await writeFile(join(output, 'cjk-font-gzip.json'), JSON.stringify(gzipSync(cjkFont).toString('base64')));
 await copyFile(join('assets', 'DroidSansFallback.NOTICE.txt'), join(output, 'DroidSansFallback.NOTICE.txt'));
-for (const license of ['LXGWWenKaiLite.OFL.txt', 'PatrickHand.OFL.txt']) {
+for (const license of ['LXGWWenKaiLite.OFL.txt', 'Lora.OFL.txt']) {
   await copyFile(join('assets', license), join(output, license));
 }
-const patrickHand = await readFile(join('assets', 'PatrickHand-Regular.woff2'));
-await writeFile(join(output, 'PatrickHand-Regular.json'), JSON.stringify(patrickHand.toString('base64')));
+const lora = await readFile(join('assets', 'Lora-Variable.ttf'));
+await writeFile(join(output, 'Lora-Variable.json'), JSON.stringify(lora.toString('base64')));
 const wenkai = join('assets', 'wenkai');
 const wenkaiIndex = JSON.parse(await readFile(join(wenkai, 'index.json'), 'utf8'));
 await copyFile(join(wenkai, 'index.json'), join(output, 'wenkai-index.json'));
@@ -64,7 +86,7 @@ await Promise.all(wenkaiIndex.map(async (_, index) => {
 }));
 
 const packages = new Set(
-  Object.keys(metafile.inputs)
+  [...Object.keys(metafile.inputs), ...Object.keys(agent.metafile.inputs)]
     .map(path => /node_modules\/(@[^/]+\/[^/]+|[^/]+)\//.exec(path)?.[1])
     .filter(Boolean),
 );

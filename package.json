@@ -1,6 +1,6 @@
 {
   "name": "openchamber-pdf-reader",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "private": true,
   "type": "module",
   "description": "Read and annotate PDFs in OpenChamber Files.",
@@ -8,6 +8,7 @@
     "build": "node scripts/build.mjs"
   },
   "dependencies": {
+    "@embedpdf/engine": "3.4.0",
     "@embedpdf/viewer": "3.4.0",
     "@openchamber/sdk": "2.8.1",
     "markdown-it": "15.0.3"
@@ -21,6 +22,7 @@
       "openchamber": ">=2.8.1"
     },
     "contributes": {
+      "opencodePlugin": "dist/opencode",
       "panel": {
         "id": "pdf-reader",
         "name": "PDF Reader",

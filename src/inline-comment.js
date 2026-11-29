@@ -15,17 +15,22 @@ export function inlineCommentTarget(annotations) {
 
 // Use the viewer's own component runtime so this card can live in its anchored
 // annotation overlay, including in fullscreen and when the page is zoomed.
-export function createInlineComment(jsx, useState, useRef, useEffect) {
-  return function InlineComment({ thread, comments, writable, explicit, close, label }) {
+export function createInlineComment(jsx, useState, useRef, useEffect, useLayoutEffect) {
+  return function InlineComment({ thread, comments, writable, focusRequest, close, label }) {
     const original = thread.root.contents ?? '';
     const [draft, setDraft] = useState(null);
     const [dismissed, dismiss] = useState(false);
     const [isSaving, setSaving] = useState(false);
     const [error, setError] = useState(false);
     const saving = useRef(false);
+    const editor = useRef(null);
     const value = draft ?? original;
+    const explicit = Boolean(focusRequest);
     const canEdit = writable && comments.canSetText(thread.root.ref);
-    useEffect(() => { if (explicit) dismiss(false); }, [explicit]);
+    useEffect(() => { if (focusRequest) dismiss(false); }, [focusRequest]);
+    useLayoutEffect(() => {
+      if (focusRequest && !dismissed) editor.current?.focus({ preventScroll: true });
+    }, [focusRequest, dismissed, canEdit]);
     if (dismissed || (!explicit && !original.trim() && !thread.replies.length)) return null;
 
     async function save() {
@@ -85,14 +90,20 @@ export function createInlineComment(jsx, useState, useRef, useEffect) {
             }),
           ],
         }),
-        canEdit ? jsx('textarea', {
-          'aria-label': label('Edit comment', '编辑评论'),
-          placeholder: label('Add a comment…', '添加评论…'),
-          rows: 3,
-          value,
-          autoFocus: explicit,
-          readOnly: isSaving,
-          onInput: event => setDraft(event.currentTarget.value),
+        canEdit ? jsx('div', {
+          className: 'oc-inline-comment-editor',
+          children: [
+            jsx('div', { 'aria-hidden': true, children: `${value}\u200b` }),
+            jsx('textarea', {
+              ref: editor,
+              'aria-label': label('Edit comment', '编辑评论'),
+              placeholder: label('Add a comment…', '添加评论…'),
+              rows: 3,
+              value,
+              readOnly: isSaving,
+              onInput: event => setDraft(event.currentTarget.value),
+            }),
+          ],
         }) : jsx('p', { children: original }),
         thread.replies.length > 0 && jsx('div', {
           className: 'oc-inline-comment-replies',
