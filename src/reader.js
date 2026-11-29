@@ -3,7 +3,9 @@ import { ActionsToken, AnnotationToken, CommandsToken, DocumentsToken, RenderTok
 import { connectHost, GUEST_FILE_EDITOR_CONTENT_MAX } from '@openchamber/sdk';
 import { highlightDefaults } from './annotation-colors.js';
 import { commentKey, inlineCommentSurface, inlineCommentTarget } from './inline-comment.js';
-import { canRestore, readingPositionKey, rememberReadingPosition } from './reading-position.js';
+import { MARGIN_NOTE_LAYOUT_EVENT } from './margin-notes.js';
+import { MARGIN_CACHE_VERSION, marginCacheBounds, pdfLayoutIdentity, readMarginCache } from './margin-note-cache.js';
+import { canRestore, isPaperOffscreen, readingPositionKey, rememberReadingPosition, savedCanvas } from './reading-position.js';
 import viewerControlsCss from './viewer-controls.css';
 
 const host = connectHost();
@@ -23,9 +25,28 @@ let fontBytes;
 let wasmBytes;
 let warmedEngine;
 let paperColor = 'original';
-let paperPreference;
+let readerPreferences;
 let paperStorage;
 let directory;
+
+const marginFontSizes = [11, 12, 15];
+let marginFontSize = 12;
+const marginFontCommands = marginFontSizes.map(size => ({
+  id: `openchamber:margin-font-${size}`,
+  label: `${size} px`,
+  active: ({ appState }) => appState?.marginFontSize === size,
+  run: () => {
+    if (!current) return;
+    marginFontSize = size;
+    applyMarginFont(current.element);
+    return host.storage.set('margin-note-font-size', size, paperStorage).catch(console.error);
+  },
+}));
+
+function applyMarginFont(element) {
+  element.style.setProperty('--oc-margin-note-font-size', `${marginFontSize}px`);
+  element.appState = { ...element.appState, marginFontSize };
+}
 
 const paperColors = {
   original: { fill: '#fff', label: 'Original' },
@@ -45,7 +66,7 @@ const paperCommands = Object.keys(paperColors).map(color => ({
 
 function applyPaperColor(element) {
   element.style.setProperty('--oc-pdf-paper', paperColors[paperColor].fill);
-  element.appState = { paperColor };
+  element.appState = { ...element.appState, paperColor };
 }
 
 function text(english, chinese) {
@@ -104,11 +125,16 @@ function applyAppearance(element) {
 host.onReady(context => {
   ({ theme, locale } = context);
   directory = context.directory;
-  if (!paperPreference) {
+  if (!readerPreferences) {
     paperStorage = context.features?.deviceStorage ? { scope: 'device' } : undefined;
-    paperPreference = host.storage.get('paper-color', paperStorage).then(saved => {
-      if (saved === 'sepia') paperColor = saved;
-    }).catch(console.error);
+    readerPreferences = Promise.all([
+      host.storage.get('paper-color', paperStorage).then(saved => {
+        if (saved === 'sepia') paperColor = saved;
+      }).catch(console.error),
+      host.storage.get('margin-note-font-size', paperStorage).then(saved => {
+        if (marginFontSizes.includes(saved)) marginFontSize = saved;
+      }).catch(console.error),
+    ]);
   }
   document.documentElement.lang = locale;
   document.documentElement.style.colorScheme = theme.mode;
@@ -140,8 +166,16 @@ const askIcon = [
 
 const askLabel = { label: 'Ask AI', labelKey: 'openchamber.ask', icon: 'ask-ai' };
 const strings = {
-  'zh-CN': { 'openchamber.ask': '问 AI', 'openchamber.paper.original': '原色', 'openchamber.paper.sepia': '米色' },
-  'zh-TW': { 'openchamber.ask': '問 AI', 'openchamber.paper.original': '原色', 'openchamber.paper.sepia': '米色' },
+  'zh-CN': {
+    'openchamber.ask': '问 AI', 'openchamber.paper.original': '原色', 'openchamber.paper.sepia': '米色',
+    'openchamber.margin.toggle': '页边便签',
+    'openchamber.margin.open': '打开批注',
+  },
+  'zh-TW': {
+    'openchamber.ask': '問 AI', 'openchamber.paper.original': '原色', 'openchamber.paper.sepia': '米色',
+    'openchamber.margin.toggle': '頁邊便箋',
+    'openchamber.margin.open': '打開註解',
+  },
 };
 
 const annotationTools = [
@@ -223,12 +257,18 @@ async function enableAnnotationFont(state, engine) {
   try {
     const data = await loadCjkFont();
     if (current !== state) return;
-    const font = await engine.fonts.register({
-      key: 'droid-sans-fallback', familyName: 'Droid Sans Fallback', data,
-    });
-    if (current !== state) return;
-    // The engine emits fonts.changed, invalidating existing page pictures.
-    await engine.fonts.addFallback(font);
+    // Both registration and activation emit fonts.changed. Repaint the PDF
+    // without dropping the cached note bounds underneath the restored camera.
+    state.marginCache.installingFallback = true;
+    try {
+      const font = await engine.fonts.register({
+        key: 'droid-sans-fallback', familyName: 'Droid Sans Fallback', data,
+      });
+      if (current !== state) return;
+      await engine.fonts.addFallback(font);
+    } finally {
+      state.marginCache.installingFallback = false;
+    }
     if (current !== state) return;
     state.fontReady = true;
     state.element.readOnly = state.readOnly;
@@ -252,12 +292,17 @@ function watchFirstPicture(state, stage, render, engine) {
       const page = stage.getCurrentPage();
       if (!page) return;
       const { status } = render.getPictureState(page, 'stage');
-      if (status !== 'ready' && status !== 'error' && status !== 'forbidden') return;
+      // At the edge of the canvas there may be no paper pixels to paint.
+      const paperOffscreen = isPaperOffscreen(stage.getPageBox(page), stage.getViewportSize());
+      if (!paperOffscreen && status !== 'ready' && status !== 'error' && status !== 'forbidden') return;
       element.removeAttribute('data-oc-restoring-view');
       finishOpening();
       stopPicture();
-      // Present the page before the font download competes with first paint.
-      if (!state.fontReady) frame = requestAnimationFrame(() => enableAnnotationFont(state, engine));
+      // Let the page paint before loading anything used only by annotations.
+      frame = requestAnimationFrame(() => {
+        void loadOpeningMarginCache(state);
+        if (!state.fontReady) void enableAnnotationFont(state, engine);
+      });
     });
   }
 
@@ -303,6 +348,99 @@ function watchFile(file, viewer) {
   });
 }
 
+function layoutFingerprint(state) {
+  return state.fingerprint ??= pdfLayoutIdentity(state.savedBytes).catch(() => null);
+}
+
+async function loadOpeningMarginCache(state) {
+  if (current !== state || state.element.appState.marginCacheReady) return;
+  const saved = await host.storage.get(state.layoutKey, state.positionStorage).catch(() => undefined);
+  const digest = saved ? await layoutFingerprint(state) : null;
+  if (current !== state) return;
+  if (!state.version) {
+    state.marginCache.entries = readMarginCache(saved, state.layoutIdentity, digest);
+  }
+  state.element.appState = { ...state.element.appState, marginCacheReady: true };
+}
+
+async function persistMarginCache(state) {
+  if (state.version !== state.savedVersion) return;
+  const bytesAtSave = state.savedBytes;
+  const fingerprint = await layoutFingerprint(state);
+  if (!fingerprint || state.savedBytes !== bytesAtSave || state.version !== state.savedVersion) return;
+  const entries = {};
+  let bytes = 512 + new TextEncoder().encode(state.layoutIdentity).length;
+  for (const [key, entry] of Object.entries(state.marginCache.entries).reverse()) {
+    if (!entry.persist) continue;
+    bytes += JSON.stringify(entry).length + key.length + 8;
+    if (bytes > 60_000) break;
+    entries[key] = entry;
+  }
+  const snapshot = { version: MARGIN_CACHE_VERSION, identity: state.layoutIdentity, fingerprint, entries };
+  state.layoutWrite = (state.layoutWrite ?? Promise.resolve())
+    .then(() => host.storage.set(state.layoutKey, snapshot, state.positionStorage))
+    .catch(console.warn);
+}
+
+function watchMarginFrame(state, viewer, stage, render) {
+  const { element, marginCache } = state;
+  const original = { ...stage.getSettings().pageFrame, left: 0, right: 0 };
+  let openingCanvas = state.openingCanvas;
+  let pending = false;
+  let stopped = false;
+  const updateFrame = () => {
+    if (pending) return;
+    pending = true;
+    queueMicrotask(() => {
+      pending = false;
+      if (stopped) return;
+      const { marginNotes, marginFontSize } = element.appState;
+      const rotation = stage.getSettings().viewRotation;
+      const bounds = marginNotes ? marginCacheBounds(marginCache.entries, marginFontSize, rotation)
+        : original;
+      if (openingCanvas && marginNotes && rotation === openingCanvas.rotation && marginFontSize === state.openingFontSize) {
+        if (bounds.left >= openingCanvas.left && bounds.right >= openingCanvas.right) openingCanvas = null;
+        else {
+          bounds.left = Math.max(bounds.left, openingCanvas.left);
+          bounds.right = Math.max(bounds.right, openingCanvas.right);
+        }
+      } else openingCanvas = null;
+      const pageFrame = { ...original, left: Math.ceil(bounds.left), right: Math.ceil(bounds.right) };
+      const previous = stage.getSettings().pageFrame;
+      if (pageFrame.left !== previous.left || pageFrame.right !== previous.right) {
+        stage.updateSettings({ pageFrame });
+      }
+    });
+  };
+  const onLayout = ({ detail }) => {
+    const { cacheKey, entry, persist } = detail;
+    marginCache.entries[cacheKey] = { ...entry, persist };
+    updateFrame();
+    if (persist) persistMarginCache(state);
+  };
+  element.addEventListener(MARGIN_NOTE_LAYOUT_EVENT, onLayout);
+  const stopWatching = viewer.watch(() => {
+    const { marginNotes, marginFontSize, marginCacheReady } = element.appState;
+    return `${marginNotes}:${marginFontSize}:${marginCacheReady}:${stage.getSettings().viewRotation}`;
+  }, updateFrame, { immediate: true });
+  const stopInvalidation = render.onInvalidated(({ pages, scope }) => {
+    if (scope === 'content' && marginCache.installingFallback) return;
+    const indices = new Set(pages.map(ref => viewer.documents.getPageIndex(ref)));
+    const affected = Object.keys(marginCache.entries).filter(key => indices.has(Number(key.split(':', 1)[0])));
+    if (!affected.length) return;
+    for (const key of affected) delete marginCache.entries[key];
+    openingCanvas = null;
+    updateFrame();
+    persistMarginCache(state);
+  });
+  return () => {
+    stopped = true;
+    stopWatching();
+    stopInvalidation();
+    element.removeEventListener(MARGIN_NOTE_LAYOUT_EVENT, onLayout);
+  };
+}
+
 host.onFileOpen(async file => {
   if (file.encoding !== 'binary' || !file.bytes.byteLength) {
     finishOpening();
@@ -321,6 +459,7 @@ host.onFileOpen(async file => {
   const position = readingPositionKey(directory, file.path);
   const positionStorage = paperStorage;
   const savedPosition = host.storage.get(position.key, positionStorage).catch(() => undefined);
+  const layoutKey = position.key.replace('reading-position:', 'margin-layout:');
   const state = {
     element,
     path: file.path,
@@ -328,6 +467,10 @@ host.onFileOpen(async file => {
     savedBytes: file.bytes,
     version: 0,
     savedVersion: 0,
+    layoutKey,
+    layoutIdentity: position.identity,
+    positionStorage,
+    marginCache: { entries: {} },
   };
   current = state;
   reader.replaceChildren();
@@ -338,7 +481,7 @@ host.onFileOpen(async file => {
   void wasm.catch(() => {});
   let workerScript;
   try {
-    const [source, saved] = await Promise.all([loadWorkerSource(), savedPosition, paperPreference]);
+    const [source, saved] = await Promise.all([loadWorkerSource(), savedPosition, readerPreferences]);
     workerScript = source;
     if (saved?.identity === position.identity) state.viewpoint = saved.viewpoint;
   } catch (error) {
@@ -350,6 +493,9 @@ host.onFileOpen(async file => {
   if (current !== state) return;
   element.toggleAttribute('data-oc-restoring-view', canRestore(state.viewpoint));
   const compactPanels = matchMedia('not (pointer: coarse)').matches;
+  state.openingCanvas = canRestore(state.viewpoint) ? savedCanvas(state.viewpoint) : null;
+  state.openingFontSize = marginFontSize;
+  const rotation = state.openingCanvas?.rotation ?? 0;
   let engine;
   element.config = {
     fallback: false,
@@ -365,9 +511,14 @@ host.onFileOpen(async file => {
     },
     locale,
     strings,
-    appState: { paperColor },
+    appState: { paperColor, marginNotes: true, marginCache: state.marginCache, marginFontSize, marginCacheReady: false },
     plugins: {
-      stage: { openingViewpoint: state.viewpoint },
+      stage: { openingViewpoint: state.viewpoint, viewRotation: rotation, pageFrame: {
+        top: 0,
+        bottom: 0,
+        left: Math.ceil(state.openingCanvas?.left ?? 0),
+        right: Math.ceil(state.openingCanvas?.right ?? 0),
+      } },
       ...(compactPanels && {
         thumbnails: { zoom: { pageWidth: 112 }, padding: 10, gap: { px: 8 }, pageFrame: { top: 0, right: 0, bottom: 16, left: 0 } },
       }),
@@ -384,10 +535,22 @@ host.onFileOpen(async file => {
       .remove('menu:document', { from: 'main' })
       .addMenu('view', [
         ...layout.toJSON().menus.view,
+        ['openchamber:margin-notes'],
+        { title: text('Note text size', '便签字号'), items: marginFontCommands.map(command => command.id) },
         { title: text('Paper color', '纸张颜色'), items: paperCommands.map(command => command.id) },
       ]),
     commands: [
       ...paperCommands,
+      ...marginFontCommands,
+      {
+        id: 'openchamber:margin-notes',
+        label: 'Margin notes',
+        labelKey: 'openchamber.margin.toggle',
+        active: ({ appState }) => appState?.marginNotes !== false,
+        run: () => {
+          element.appState = { ...element.appState, marginNotes: !element.appState.marginNotes };
+        },
+      },
       {
         id: 'annotation:comment',
         run: context => {
@@ -442,6 +605,7 @@ host.onFileOpen(async file => {
     },
   };
   applyPaperColor(element);
+  applyMarginFont(element);
   applyAppearance(element);
   element.addEventListener('epdf:ready', () => {
     if (current !== state) return;
@@ -463,6 +627,7 @@ host.onFileOpen(async file => {
         const render = element.viewer.tryGet(RenderToken);
         if (!stage || !render || current !== state) return;
         const actions = element.viewer.tryGet(ActionsToken);
+        const stopMarginFrame = watchMarginFrame(state, element.viewer, stage, render);
         const picture = watchFirstPicture(state, stage, render, engine);
         const stopRemembering = rememberReadingPosition(stage, actions, state.viewpoint, viewpoint => {
           state.viewpoint = viewpoint;
@@ -471,6 +636,7 @@ host.onFileOpen(async file => {
         state.stopRemembering = () => {
           picture.stop();
           stopRemembering();
+          stopMarginFrame();
         };
       },
       { immediate: true },
@@ -502,6 +668,8 @@ host.onFileSaved(version => {
   if (!current || current.snapshot?.version !== version) return;
   current.savedVersion = Number(version);
   current.savedBytes = current.snapshot.bytes;
+  current.fingerprint = undefined;
+  void persistMarginCache(current);
   host.reportFileChange({ dirty: current.version !== current.savedVersion, edited: false });
 });
 

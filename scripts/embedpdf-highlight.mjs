@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { annotationColors } from '../src/annotation-colors.js';
 
 const inlineCommentModule = fileURLToPath(new URL('../src/inline-comment.js', import.meta.url));
+const marginNotesModule = fileURLToPath(new URL('../src/margin-notes.js', import.meta.url));
 const textLineBandsModule = fileURLToPath(new URL('../src/text-line-bands.js', import.meta.url));
 const selectionReadingOrderModule = fileURLToPath(new URL('../src/selection-reading-order.js', import.meta.url));
 const readingPositionModule = fileURLToPath(new URL('../src/reading-position.js', import.meta.url));
@@ -249,6 +250,34 @@ const { page, from, to } = batch[index];
       source = replaceOnce(source,
         'background: We("page-background", d.background),',
         'background: "var(--oc-pdf-paper, #fff)",');
+      source = replaceOnce(source, 'function dg({', `\
+import { createMarginNotes } from ${JSON.stringify(marginNotesModule)};
+const OcMarginNotes = createMarginNotes(
+  i,
+  { useState: T, useRef: k, useLayoutEffect: I, useEffect: E, useMemo: F },
+  select => ae(ye, select, [], qe),
+  () => {
+    const annotations = ee(ye), commands = Se(), shell = ee(j), documents = H(Te);
+    return {
+      pageWidth: ref => documents.getPage(ref)?.size.width,
+      select: ref => {
+        annotations?.selection.select([ref]);
+        if (!shell?.isOpen("comments")) void commands.execute("annotation:comment");
+      }
+    };
+  },
+  () => Cb(settings => settings.appState),
+  Q,
+  () => ee(on)
+);
+function dg({`);
+      source = replaceOnce(source, '    a?.(u)\n  ] }) });',
+        '    a?.(u),\n    o.getLensId() === "stage" ? i(OcMarginNotes, { page: t, frame: n, zoom: o.getCamera().zoom, viewRotation: o.getSettings().viewRotation, viewport: o.getViewportSize() }) : null\n  ] }) });');
+      source = replaceOnce(source, '            frame: _,\n            stage: c,',
+        `            frame: c.getLensId() === "stage"
+              ? { ..._, left: _.left * c.getCamera().zoom, right: _.right * c.getCamera().zoom }
+              : _,
+            stage: c,`);
       // Mark the main stage separately from thumbnails and dialogs.
       source = replaceOnce(source,
         'className: "h-full w-full",\n                    style: {\n                      background: "var(--epdf-canvas)",',
@@ -296,6 +325,25 @@ children: o.isOpen ? i(by, { onClose: o.close }) : i("div", {
 
     build.onLoad({ filter: /[/\\]@embedpdf[/\\]plugin-stage[/\\]dist[/\\]index\.js$/ }, async ({ path }) => {
       let source = await readFile(path, 'utf8');
+      // Main-reader side bands belong to the document world, like the paper
+      // itself. Thumbnail frames and vertical chrome keep their screen units.
+      source = replaceOnce(source,
+        'right: frame.right / zoom,\n\t\t\tbottom: frame.bottom / zoom,\n\t\t\tleft: frame.left / zoom',
+        'right: ctx.id === "stage" ? frame.right : frame.right / zoom,\n\t\t\tbottom: frame.bottom / zoom,\n\t\t\tleft: ctx.id === "stage" ? frame.left : frame.left / zoom');
+      source = replaceOnce(source,
+        'if (isFitAll()) return buildScene().size;\n\t\treturn paged() ? {',
+        `if (isFitAll()) return buildScene().size;
+		const frame = worldPageFrame();
+		const sideWidth = frame.left + frame.right;
+		if (ctx.id === "stage" && sideWidth) {
+			const scene = buildScene();
+			const contentWidth = (entry) => entry.width - entry.pageIndexes.length * sideWidth;
+			return paged() ? { width: contentWidth(item), height: item.height } : {
+				width: scene.items.reduce((max, entry) => Math.max(max, contentWidth(entry)), 0),
+				height: scene.maxItemSize.height
+			};
+		}
+		return paged() ? {`);
       source = replaceOnce(source,
         'function connectStage(ctx, stage) {',
         `import { canRestore } from ${JSON.stringify(readingPositionModule)};

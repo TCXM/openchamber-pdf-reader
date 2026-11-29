@@ -50,6 +50,18 @@ const cjkFont = await readFile(join('assets', 'DroidSansFallbackFull.ttf'));
 // The extension host serves JSON but does not serve raw font files.
 await writeFile(join(output, 'cjk-font-gzip.json'), JSON.stringify(gzipSync(cjkFont).toString('base64')));
 await copyFile(join('assets', 'DroidSansFallback.NOTICE.txt'), join(output, 'DroidSansFallback.NOTICE.txt'));
+for (const license of ['LXGWWenKaiLite.OFL.txt', 'PatrickHand.OFL.txt']) {
+  await copyFile(join('assets', license), join(output, license));
+}
+const patrickHand = await readFile(join('assets', 'PatrickHand-Regular.woff2'));
+await writeFile(join(output, 'PatrickHand-Regular.json'), JSON.stringify(patrickHand.toString('base64')));
+const wenkai = join('assets', 'wenkai');
+const wenkaiIndex = JSON.parse(await readFile(join(wenkai, 'index.json'), 'utf8'));
+await copyFile(join(wenkai, 'index.json'), join(output, 'wenkai-index.json'));
+await Promise.all(wenkaiIndex.map(async (_, index) => {
+  const bytes = await readFile(join(wenkai, `${index}.woff2`));
+  await writeFile(join(output, `wenkai-${index}.json`), JSON.stringify(bytes.toString('base64')));
+}));
 
 const packages = new Set(
   Object.keys(metafile.inputs)

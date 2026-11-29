@@ -17,6 +17,18 @@ export function canRestore(viewpoint, pageCount = Infinity) {
       [zoom?.level, zoom?.pageWidth, zoom?.pageHeight].some(value => Number.isFinite(value) && value > 0));
 }
 
+export function savedCanvas(viewpoint) {
+  const canvas = viewpoint?.canvas;
+  if (![0, 90, 180, 270].includes(canvas?.rotation) ||
+      ![canvas.left, canvas.right].every(width => Number.isFinite(width) && width >= 0)) return null;
+  return canvas;
+}
+
+export function isPaperOffscreen(page, viewport) {
+  return page && page.screenY < viewport.height && page.screenY + page.transform.viewHeight > 0 &&
+    (page.screenX >= viewport.width || page.screenX + page.transform.viewWidth <= 0);
+}
+
 export function rememberReadingPosition(stage, actions, saved, write, onRestored) {
   let initialized = false;
   // The stage applies a valid saved view at first placement and ignores the
@@ -26,11 +38,19 @@ export function rememberReadingPosition(stage, actions, saved, write, onRestored
   let lastWrite = -Infinity;
   let timer;
 
+  function readViewpoint() {
+    const { pageFrame, viewRotation } = stage.getSettings();
+    return {
+      ...stage.getViewpoint(),
+      canvas: { left: pageFrame.left, right: pageFrame.right, rotation: viewRotation },
+    };
+  }
+
   function save() {
     clearTimeout(timer);
     timer = undefined;
     if (!initialized || !stage.getCurrentPage()) return;
-    const viewpoint = stage.getViewpoint();
+    const viewpoint = readViewpoint();
     const serialized = JSON.stringify(viewpoint);
     if (serialized === lastSaved) return;
     lastSaved = serialized;
@@ -48,7 +68,7 @@ export function rememberReadingPosition(stage, actions, saved, write, onRestored
   function initialize() {
     const { width, height } = stage.getViewportSize();
     if (initialized || !documentOpened || !width || !height || !stage.getPageCount()) return;
-    lastSaved = JSON.stringify(stage.getViewpoint());
+    lastSaved = JSON.stringify(readViewpoint());
     initialized = true;
     onRestored();
   }
@@ -61,6 +81,7 @@ export function rememberReadingPosition(stage, actions, saved, write, onRestored
     stage.onViewportChanged(initialize),
     stage.onCameraChanged(scheduleSave),
     stage.onMotionEnded(save),
+    stage.onSettingsChanged(scheduleSave),
   ];
   window.addEventListener('pagehide', save);
   initialize();

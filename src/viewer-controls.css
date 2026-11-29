@@ -10,6 +10,48 @@
   gap: 4px;
 }
 
+.oc-margin-note {
+  position: absolute;
+  box-sizing: border-box;
+  transform-origin: top left;
+  cursor: pointer;
+  border: 0;
+  background: color-mix(in srgb, var(--oc-note-ink) 46%, #fff8e8);
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+  padding: 12px;
+  border-radius: 6px;
+  color: #342c22;
+  box-shadow: 0 1px 2px #17120d2b, 0 3px 7px #17120d20;
+  font: 400 var(--oc-margin-note-font-size, 12px)/1.4 "Patrick Hand", "LXGW WenKai Lite", var(--oc-pdf-panel-font, system-ui);
+  text-align: start;
+}
+
+.oc-margin-note-link {
+  position: absolute;
+  z-index: 0;
+  transform-origin: top left;
+  pointer-events: none;
+  visibility: hidden;
+  stroke: color-mix(in srgb, var(--oc-note-ink), var(--epdf-text) 30%);
+}
+
+.oc-margin-note:is(:hover, :focus-visible) + .oc-margin-note-link {
+  visibility: visible;
+}
+
+.oc-margin-note span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.oc-margin-note:focus-visible {
+  outline: 2px solid var(--epdf-accent);
+  outline-offset: 1px;
+}
+
 [part~="inline-comment"] {
   width: min(280px, calc(100vw - 24px));
   max-height: 45vh;
