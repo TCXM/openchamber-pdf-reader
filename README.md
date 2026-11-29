@@ -2,6 +2,16 @@
 
 An OpenChamber 2.8.1+ extension that opens PDFs in **Files** using [EmbedPDF](https://www.embedpdf.com/). It bundles its renderer and runs it locally in the extension frame.
 
+## Screenshots
+
+**Read and annotate in Files.** Highlight text and add inline comments that save into the PDF. The screenshot shows Sepia paper mode.
+
+![OpenChamber Files displaying a PDF on Sepia paper, with yellow highlights and an inline comment](docs/screenshots/sepia-annotations.webp)
+
+**Quote a passage in chat.** Select text and click **Ask AI** to add the quote, filename, and page number to the chat draft without sending it.
+
+![A passage selected in the PDF reader and added to the OpenChamber chat draft with a filename and page number](docs/screenshots/ask-ai-draft.webp)
+
 ## Install
 
 Download the `openchamber-pdf-reader-*.zip` asset from [GitHub Releases](https://github.com/TCXM/openchamber-pdf-reader/releases/latest), then install it from **Settings → Extensions** in OpenChamber. Open a `.pdf` in **Files**. Disabling the extension restores OpenChamber's built-in preview.
