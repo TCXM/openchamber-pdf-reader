@@ -40,6 +40,17 @@ export const highlightGeometry = {
       return { contents: source, loader: 'js' };
     });
 
+    build.onLoad({ filter: /[/\\]@embedpdf[/\\]viewer[/\\]dist[/\\]chunks[/\\]comments-panel-[^/\\]+\.js$/ }, async ({ path }) => {
+      // Use the same localized type label as the annotation icon.
+      let source = replaceOnce(await readFile(path, 'utf8'),
+        'className: "text-fg truncate text-sm font-medium",\n                children: e.root.author ?? d("comments.anonymous")',
+        'className: "oc-comment-type truncate",\n                children: d(u.labelKey, { fallback: u.label })');
+      source = replaceOnce(source,
+        'className: "text-fg-secondary min-w-0 truncate text-xs font-medium",\n        children: e.author ?? a("comments.anonymous")',
+        'className: "oc-comment-type min-w-0 truncate",\n        children: a("comments.reply")');
+      return { contents: source, loader: 'js' };
+    });
+
     build.onLoad({ filter: /[/\\]@embedpdf[/\\]engine-core[/\\]dist[/\\]calibrate-[^/\\]+\.js$/ }, async ({ path }) => {
       let source = await readFile(path, 'utf8');
       // Cache normalized vertical bands from the engine's full-page line
@@ -166,6 +177,8 @@ prev.frame === run.frame && !lineEdges?.has(run.firstGlyph) && (bands && bands[p
       source = `import { createTextLayout } from '@embedpdf/engine-core';
 import { prepareSelectionReadingOrder, readVisualText } from ${JSON.stringify(selectionReadingOrderModule)};
 ${source}`;
+      source = replaceOnce(source, 'function createTextSelectHandler(selection, interaction, feedback, options = {}) {',
+        'export function createTextSelectHandler(selection, interaction, feedback, options = {}) {');
       source = replaceOnce(source, 'const geometryFor = snapshotOf;', `\
 const geometryFor = snapshotOf;
 	const readingOrder = (layout) => layout && readingOrders.get(layout);
@@ -388,6 +401,77 @@ function connectStage(ctx, stage, hasSavedView) {`);
 
     build.onLoad({ filter: /[/\\]@embedpdf[/\\]plugin-annotation[/\\]dist[/\\]index\.js$/ }, async ({ path }) => {
       let source = await readFile(path, 'utf8');
+      // Give a press over marked text to the normal text-selection handler.
+      // A short click still selects the annotation and opens its comment.
+      source = replaceOnce(source,
+        'function createEditHandler(anno, interaction) {\n\tlet origin = null;',
+        `import { createTextSelectHandler } from "@embedpdf/plugin-selection";
+const selectableMarkup = new Set(["highlight", "underline", "strikeout", "squiggly"]);
+function createEditHandler(anno, interaction, selection) {
+	let origin = null;
+	let markupPress = null;
+	const dragThreshold = () => selection.getSettings().dragThresholdPx;
+	const textGesture = selection && createTextSelectHandler(selection, interaction, undefined, {
+		dragThresholdPx: dragThreshold
+	});
+	const movedPastThreshold = (sample) => Math.hypot(
+		sample.viewport.x - markupPress.viewport.x,
+		sample.viewport.y - markupPress.viewport.y
+	) >= dragThreshold();`);
+      source = replaceOnce(source,
+        'if (anno.getHitKind(sample.page.ref, sample.page.point, sample.page.scale, sample.page.rotation, sample.page.zoom, touch) === "empty") {',
+        `const { ref, point, scale, rotation, zoom } = sample.page;
+			const hit = anno.getHitKind(ref, point, scale, rotation, zoom, touch);
+			if (textGesture && sample.pointerType === "mouse" && !sample.modifiers.shift &&
+				hit === "annot" && interaction.getActiveTool().id === "pointer" &&
+				selection.canSelect() && selection.isOverText(ref, point)) {
+				const annotation = anno.getAt(ref, point, { scale, rotation, zoom });
+				if (selectableMarkup.has(annotation?.subtype) && textGesture.onPointerDown(sample)) {
+					anno.selection.clear();
+					markupPress = { ref: annotation.ref, viewport: sample.viewport, moved: false, clicks: sample.clickCount ?? 1 };
+					return true;
+				}
+			}
+			if (hit === "empty") {`);
+      source = replaceOnce(source,
+        'onPointerMove: (sample) => {\n\t\t\tif (!origin) return;',
+        `onPointerMove: (sample) => {
+			if (markupPress) {
+				markupPress.moved ||= movedPastThreshold(sample);
+				textGesture.onPointerMove(sample);
+				return;
+			}
+			if (!origin) return;`);
+      source = replaceOnce(source,
+        'onPointerUp: (sample) => {\n\t\t\tif (!origin) return;',
+        `onPointerUp: (sample) => {
+			if (markupPress) {
+				const clicked = markupPress.clicks === 1 && !markupPress.moved && !movedPastThreshold(sample);
+				if (!clicked && markupPress.clicks === 1) textGesture.onPointerMove(sample);
+				textGesture.onPointerUp();
+				if (clicked) anno.selection.select([markupPress.ref]);
+				markupPress = null;
+				return;
+			}
+			if (!origin) return;`);
+      source = replaceOnce(source,
+        'onPointerCancel: () => {\n\t\t\tif (!origin) return;',
+        `onPointerCancel: () => {
+			if (markupPress) {
+				markupPress = null;
+				textGesture.onPointerCancel();
+				return;
+			}
+			if (!origin) return;`);
+      source = replaceOnce(source,
+        'createEditHandler(annotation, interaction),',
+        'createEditHandler(annotation, interaction, selection),');
+      source = replaceOnce(source,
+        'const annotationAt = (page, point) => {',
+        'const annotationAt = (page, point, view) => {');
+      source = replaceOnce(source,
+        'const target = hitAt(info.ref, point);',
+        'const target = hitAt(info.ref, point, view);');
       source = replaceOnce(source, 'entry.segments.map((segment) => segment.quad);\n\t\t\tannotation.previewMarkup',
         'entry.segments.map((segment) => previewSubtype === "highlight" ? segment.inkQuad ?? segment.quad : segment.quad);\n\t\t\tannotation.previewMarkup');
       source = replaceOnce(source, 'const quads = entry.segments.map((segment) => segment.quad);',

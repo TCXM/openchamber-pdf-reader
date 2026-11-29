@@ -82,6 +82,8 @@ function showStatusError(message, notice = false) {
 function applyAppearance(element) {
   if (!theme) return;
   const { mode, tokens } = theme;
+  element.style.setProperty('--oc-pdf-panel-font', tokens.font);
+  element.style.setProperty('--oc-pdf-panel-font-size', tokens.fontSize ?? '13px');
   element.theme = {
     preference: mode,
     tokens: {
@@ -347,6 +349,7 @@ host.onFileOpen(async file => {
   }
   if (current !== state) return;
   element.toggleAttribute('data-oc-restoring-view', canRestore(state.viewpoint));
+  const compactPanels = matchMedia('not (pointer: coarse)').matches;
   let engine;
   element.config = {
     fallback: false,
@@ -365,12 +368,17 @@ host.onFileOpen(async file => {
     appState: { paperColor },
     plugins: {
       stage: { openingViewpoint: state.viewpoint },
+      ...(compactPanels && {
+        thumbnails: { zoom: { pageWidth: 112 }, padding: 10, gap: { px: 8 }, pageFrame: { top: 0, right: 0, bottom: 16, left: 0 } },
+      }),
       annotation: { tools: annotationTools },
       render: { tiles: { quantize: TILE_ZOOM_LEVELS, settleMs: 0 } },
     },
     readOnly: true,
     icons: { 'ask-ai': askIcon },
-    layout: layout => layout
+    layout: layout => (compactPanels ? layout
+      .panels({ width: { initial: 244 } })
+      .panel('thumbnails', { width: { initial: 200 } }) : layout)
       .replace('selection:copy', 'openchamber:ask-selection')
       .add('openchamber:ask-note', { to: 'annotation', after: 'annotation:comment' })
       .remove('menu:document', { from: 'main' })

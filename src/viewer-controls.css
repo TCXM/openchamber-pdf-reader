@@ -61,6 +61,14 @@
 
 [part~="inline-comment"] button:hover { background: var(--epdf-hover); }
 
+[data-epdf-panel="comments"] .oc-comment-type,
+[data-epdf-panel="comments"] time {
+  color: var(--epdf-text-muted);
+  font-size: calc(var(--text-sm, 14px) - 2px);
+  font-weight: 400;
+  line-height: 1.35;
+}
+
 /* Match the OpenChamber Files toolbar on desktop; keep the larger touch targets. */
 @media not (pointer: coarse) {
   [part~="toolbar-button"] {
@@ -102,5 +110,56 @@
     gap: 2px;
     padding: 2px;
     border-radius: 6px;
+  }
+
+  [data-epdf-panel] {
+    --text-sm: calc(var(--oc-pdf-panel-font-size, 14px) - 1px);
+    --text-xs: calc(var(--text-sm) - 1px);
+    --text-sm--line-height: 1.45;
+    --text-xs--line-height: 1.4;
+    font-family: var(--oc-pdf-panel-font, var(--epdf-font, system-ui));
+    font-size: var(--text-sm);
+    line-height: 1.45;
+  }
+
+  [data-epdf-panel] [data-epdf-panel-header] {
+    min-height: 32px;
+    gap: 4px;
+    padding: 3px 8px;
+  }
+
+  [data-epdf-panel-header] > button,
+  [data-epdf-panel-header] [data-epdf-panel-switcher] {
+    height: 24px;
+    padding-block: 0;
+  }
+
+  [data-epdf-panel-header] > button { width: 24px; }
+  [data-epdf-panel-header] svg { width: 14px; height: 14px; }
+
+  [data-epdf-panel] .p-3 { padding: 8px; }
+  [data-epdf-panel] .gap-5 { gap: 12px; }
+  [data-epdf-panel] .gap-2 { gap: 6px; }
+
+  [data-epdf-panel="comments"] li.group {
+    border-radius: 6px;
+  }
+
+  [data-epdf-panel="comments"] li.group .items-start.gap-2\.5 {
+    align-items: center;
+    gap: 6px;
+  }
+
+  [data-epdf-panel="comments"] :is([role="img"], input, button[type="submit"]).h-8 {
+    height: 24px;
+  }
+
+  [data-epdf-panel="comments"] :is([role="img"], button[type="submit"]).w-8 {
+    width: 24px;
+  }
+
+  [data-epdf-panel="comments"] :is([role="img"], button[type="submit"]) svg {
+    width: 14px;
+    height: 14px;
   }
 }

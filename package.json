@@ -1,6 +1,6 @@
 {
   "name": "openchamber-pdf-reader",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "private": true,
   "type": "module",
   "description": "Read and annotate PDFs in OpenChamber Files.",
