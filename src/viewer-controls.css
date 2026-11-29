@@ -1,3 +1,8 @@
+:host([data-oc-restoring-view]) .oc-pdf-stage {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .oc-annotation-overlay {
   display: flex;
   flex-direction: column;

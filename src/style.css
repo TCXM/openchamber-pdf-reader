@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
   font: 13px system-ui, sans-serif;
-  background: var(--oc-background, Canvas);
+  background: var(--oc-pdf-canvas, transparent);
   color: var(--oc-foreground, CanvasText);
 }
 
@@ -19,10 +19,25 @@ body {
   padding: 16px;
   color: var(--oc-muted, GrayText);
   text-align: center;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
 }
 
-#status[hidden] {
-  display: none;
+#status.reader-status-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #status {
+    transition: none;
+  }
+}
+
+#status.reader-notice {
+  inset: auto 0 0;
+  background: var(--oc-background, Canvas);
 }
 
 #reader, embedpdf-viewer {

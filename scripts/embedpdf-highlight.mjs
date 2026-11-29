@@ -5,6 +5,7 @@ import { annotationColors } from '../src/annotation-colors.js';
 const inlineCommentModule = fileURLToPath(new URL('../src/inline-comment.js', import.meta.url));
 const textLineBandsModule = fileURLToPath(new URL('../src/text-line-bands.js', import.meta.url));
 const selectionReadingOrderModule = fileURLToPath(new URL('../src/selection-reading-order.js', import.meta.url));
+const readingPositionModule = fileURLToPath(new URL('../src/reading-position.js', import.meta.url));
 
 function replaceOnce(source, original, replacement) {
   const index = source.indexOf(original);
@@ -52,11 +53,13 @@ function lineBandsOf(layout) {
 	bands = new Array(layout.glyphs.length);
 	let lines = textSegmentsForRange(layout, 0, layout.glyphs.length, true);
 	if (layout.reorderedLines?.length) lines = joinReorderedLines(lines, layout.reorderedLines);
-	for (const line of normalizeLineBands(groupInlineScripts(lines))) {
+	const visualLines = normalizeLineBands(groupInlineScripts(lines));
+	for (const line of visualLines) {
 		bands.fill(line, line.firstGlyph, line.lastGlyph + 1);
 	}
-	pageLineBands.set(layout, bands);
-	return bands;
+	const page = { bands, visualLines };
+	pageLineBands.set(layout, page);
+	return page;
 }
 function textSegmentsForRange(layout, start, count, fullPageBands = false) {`);
       source = replaceOnce(source, 'const layout = buildPageTextLayout(snapshot);',
@@ -66,23 +69,26 @@ const layout = buildPageTextLayout(snapshot);
 	if (snapshot.reorderedLines) layout.lineEdges = new Set(snapshot.reorderedLines.flatMap(({ start, end }) => [start, end]));`);
       source = replaceOnce(source, 'segments: (range) => textSegmentsForRange(layout, range.start, range.count),', `\
 segments: (range) => textSegmentsForRange(layout, range.start, range.count),
-		inlineGaps(from, to) {
-			const bands = lineBandsOf(layout);
+		visualLines: () => lineBandsOf(layout).visualLines,
+		textGaps(from, to) {
+			const { bands } = lineBandsOf(layout);
 			const gaps = [];
 			let previous = -1;
 			for (let index = Math.max(0, from); index < Math.min(to, bands.length); index++) {
 				if (isEmpty(layout.glyphs[index])) continue;
-				if (previous >= 0 && index > previous + 1 && bands[index] && bands[index] === bands[previous]) {
-					gaps.push([previous + 1, index]);
+				if (previous >= 0 && index > previous + 1 && bands[previous] && bands[index]) {
+					const before = bands[previous];
+					const after = bands[index];
+					gaps.push({ start: previous + 1, end: index, nextLine: before === after ? null : after.firstGlyph });
 				}
 				previous = index;
 			}
 			return gaps;
 		},`);
       source = replaceOnce(source, 'segments: (range) => layout.segments(range).map((segment) => ({',
-        'inlineGaps: layout.inlineGaps,\n\t\tsegments: (range) => layout.segments(range).map((segment) => ({');
+        'visualLines: layout.visualLines,\n\t\ttextGaps: layout.textGaps,\n\t\tsegments: (range) => layout.segments(range).map((segment) => ({');
       source = replaceOnce(source, '\tconst subRuns = [];\n\tfor (const run of layout.runs) {', `\
-	const bands = fullPageBands ? null : lineBandsOf(layout);
+	const bands = fullPageBands ? null : lineBandsOf(layout).bands;
 	const subRuns = [];
 	for (const run of layout.runs) {`);
       source = replaceOnce(source, '\t\tlet charCountAcc = 0;', `\
@@ -216,7 +222,7 @@ const { page, from, to } = batch[index];
 				const order = visual ? readingOrder(geometryFor(page)) : null;
 				parts[base + index] = order
 					? order.read(slice, from, to)
-					: readVisualText(geometryFor(page), slice, from, to);`);
+					: readVisualText(geometryFor(page), slice, from, to, visual);`);
       return { contents: source, loader: 'js' };
     });
 
@@ -230,6 +236,12 @@ const { page, from, to } = batch[index];
       source = replaceOnce(source,
         'background: We("page-background", d.background),',
         'background: "var(--oc-pdf-paper, #fff)",');
+      // Mark the main stage separately from thumbnails and dialogs.
+      source = replaceOnce(source,
+        'className: "h-full w-full",\n                    style: {\n                      background: "var(--epdf-canvas)",',
+        'className: "h-full w-full oc-pdf-stage",\n                    style: {\n                      background: "var(--epdf-canvas)",');
+      // The file editor supplies one progress cue across startup and rendering.
+      source = replaceOnce(source, 'fallback: /* @__PURE__ */ i(s_, {}),', 'fallback: null,');
       // A sharp tile replaces the base raster underneath it. Give it the same
       // backing so transparent text edges don't show the lower-resolution ink.
       source = replaceOnce(source,
@@ -269,8 +281,99 @@ children: o.isOpen ? i(by, { onClose: o.close }) : i("div", {
       return { contents: source, loader: 'js' };
     });
 
+    build.onLoad({ filter: /[/\\]@embedpdf[/\\]plugin-stage[/\\]dist[/\\]index\.js$/ }, async ({ path }) => {
+      let source = await readFile(path, 'utf8');
+      source = replaceOnce(source,
+        'function connectStage(ctx, stage) {',
+        `import { canRestore } from ${JSON.stringify(readingPositionModule)};
+function connectStage(ctx, stage, hasSavedView) {`);
+      source = replaceOnce(source,
+        'registerNavigationExecutors(ctx, stage, actions);',
+        'registerNavigationExecutors(ctx, stage, actions, hasSavedView);');
+      source = replaceOnce(source,
+        'function registerNavigationExecutors(ctx, stage, actions) {\n\tctx.cleanup(actions.registerExecutor("goto", (node) => {',
+        `function registerNavigationExecutors(ctx, stage, actions, hasSavedView) {
+	const isDefaultJump = ({ origin, event }) =>
+		origin === "lifecycle" && event.type === "document" && event.event === "open" && hasSavedView();
+	const restored = { status: "inert", reason: "restoring the saved reading position" };
+	ctx.cleanup(actions.registerExecutor("goto", (node, context) => {
+		if (isDefaultJump(context)) return restored;`);
+      source = replaceOnce(source,
+        'ctx.cleanup(actions.registerExecutor("named", (node) => {',
+        'ctx.cleanup(actions.registerExecutor("named", (node, context) => {\n\t\tif (isDefaultJump(context)) return restored;');
+      source = replaceOnce(source,
+        'function createStageController(ctx, config = {}) {',
+        'function createStageController(ctx, config, openingViewpoint) {');
+      source = replaceOnce(source,
+        'const view = createViewLifecycle(ctx, services, animation, arrive, settings);',
+        `const view = createViewLifecycle(ctx, services, animation, arrive, settings);
+	const hasSavedView = () => canRestore(openingViewpoint, ctx.document()?.pageCount ?? 0);
+	if (openingViewpoint) view.api.provideInitialView(100, () => hasSavedView() ? {
+		...view.api.getViewState(),
+		...openingViewpoint,
+		pageIndex: openingViewpoint.anchor.pageIndex
+	} : null);`);
+      source = replaceOnce(source,
+        'connect: () => connectStage(ctx, api)',
+        'connect: () => connectStage(ctx, api, hasSavedView)');
+      source = replaceOnce(source,
+        'const { id = DEFAULT_LENS_ID, token = StageToken, ...config } = options;',
+        'const { id = DEFAULT_LENS_ID, token = StageToken, openingViewpoint, ...config } = options;');
+      source = replaceOnce(source,
+        'create: (ctx) => createStageController(ctx, config)',
+        'create: (ctx) => createStageController(ctx, config, openingViewpoint)');
+      return { contents: source, loader: 'js' };
+    });
+
     build.onLoad({ filter: /[/\\]@embedpdf[/\\]plugin-render[/\\]dist[/\\]index\.js$/ }, async ({ path }) => {
       let source = await readFile(path, 'utf8');
+      // Reuse the tile scheduler's painted-coverage check for font updates.
+      // Other changes (for example redaction) keep their immediate invalidation.
+      source = replaceOnce(source,
+        'plan(view, pageObjectNumber, demand, layers) {',
+        'plan(view, pageObjectNumber, demand, layers, retainFontTiles = false) {');
+      source = replaceOnce(source,
+        'this.abortAll(state);\n\t\t\tstate.entries.clear();\n\t\t\tstate.failedKeys.clear();\n\t\t\tstate.epoch = epoch;',
+        `this.abortAll(state);
+			for (const [key, entry] of state.entries) {
+				if (retainFontTiles && entry.painted) entry.retained = true;
+				else state.entries.delete(key);
+			}
+			state.failedKeys.clear();
+			state.epoch = epoch;`);
+      source = replaceOnce(source,
+        'if (wanted.has(key)) continue;\n\t\t\tif (!entry.resolved)',
+        `if (wanted.has(key)) continue;
+			if (entry.retained) {
+				const region = intersectRects$1(entry.rect, visible);
+				const sameLayers = layersKeyOf(layersOfKey(key)) === layersKeyOf(layers);
+				if (sameLayers && region.width > 0 && region.height > 0) continue;
+				state.entries.delete(key);
+			} else if (!entry.resolved)`);
+      source = replaceOnce(source,
+        'if (entry.scale === wantScale || !entry.resolved) continue;',
+        'if (!entry.resolved || (entry.scale === wantScale && !entry.retained)) continue;');
+      source = replaceOnce(source,
+        'for (const source of paint) source.z = rank.get(source.scale);',
+        `for (const source of paint) {
+			const retained = state.entries.get(source.key)?.retained;
+			source.z = retained ? 0 : rank.get(source.scale) + 1;
+		}`);
+      source = replaceOnce(source,
+        'function publishInvalidation(pageObjectNumbers, scope, origin) {',
+        'function publishInvalidation(pageObjectNumbers, scope, origin, retainFontTiles = false) {');
+      source = replaceOnce(source,
+        'for (const pageObjectNumber of pageObjectNumbers) replanPage(pageObjectNumber);',
+        'for (const pageObjectNumber of pageObjectNumbers) replanPage(pageObjectNumber, retainFontTiles);');
+      source = replaceOnce(source,
+        'function replanPage(pageObjectNumber) {',
+        'function replanPage(pageObjectNumber, retainFontTiles = false) {');
+      source = replaceOnce(source,
+        'tiles.plan(viewId, pageObjectNumber, entry.demand, entry.layers);',
+        'tiles.plan(viewId, pageObjectNumber, entry.demand, entry.layers, retainFontTiles);');
+      source = replaceOnce(source,
+        'publishInvalidation(change.pages, change.scope, "origin" in event ? event.origin : null);',
+        'publishInvalidation(change.pages, change.scope, "origin" in event ? event.origin : null, event.type === "fonts.changed");');
       // Keep the unpainted paper transparent for the page and its high-zoom
       // tiles. PDFium still paints all PDF objects with their original colors.
       // Leave thumbnails and snapshot/export render calls on the original path.

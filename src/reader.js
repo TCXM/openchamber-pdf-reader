@@ -1,19 +1,31 @@
-import { AnnotationToken, CommandsToken, DocumentsToken, SelectionToken, ShellToken } from '@embedpdf/viewer/portable';
+import { localEngine } from '@embedpdf/engine/portable';
+import { ActionsToken, AnnotationToken, CommandsToken, DocumentsToken, RenderToken, SelectionToken, ShellToken, StageToken } from '@embedpdf/viewer/portable';
 import { connectHost, GUEST_FILE_EDITOR_CONTENT_MAX } from '@openchamber/sdk';
 import { highlightDefaults } from './annotation-colors.js';
 import { commentKey, inlineCommentSurface, inlineCommentTarget } from './inline-comment.js';
+import { canRestore, readingPositionKey, rememberReadingPosition } from './reading-position.js';
 import viewerControlsCss from './viewer-controls.css';
 
 const host = connectHost();
 const reader = document.querySelector('#reader');
 const status = document.querySelector('#status');
+const OPENING_HINT_DELAY = 150;
+// Snap tile requests up to a nearby resolution so a continuous gesture can
+// reuse in-flight tiles. The last rung matches EmbedPDF's exact-mode ceiling.
+const TILE_ZOOM_LEVELS = Array.from({ length: 57 }, (_, index) => 2 ** ((index - 28) / 4));
+let openingTimer;
+let opening = false;
 let current;
 let theme;
 let locale = navigator.language;
-let readerAssets;
+let workerSource;
+let fontBytes;
+let wasmBytes;
+let warmedEngine;
 let paperColor = 'original';
 let paperPreference;
 let paperStorage;
+let directory;
 
 const paperColors = {
   original: { fill: '#fff', label: 'Original' },
@@ -40,6 +52,33 @@ function text(english, chinese) {
   return /^zh(?:-|$)/i.test(locale) ? chinese : english;
 }
 
+function setStatusVisible(visible) {
+  status.classList.toggle('reader-status-visible', visible);
+  status.setAttribute('aria-hidden', String(!visible));
+}
+
+function showOpening(delay = OPENING_HINT_DELAY) {
+  if (opening) return;
+  opening = true;
+  status.classList.remove('reader-notice');
+  setStatusVisible(false);
+  status.textContent = text('Opening PDF…', '正在打开 PDF…');
+  openingTimer = setTimeout(() => setStatusVisible(true), delay);
+}
+
+function finishOpening() {
+  opening = false;
+  clearTimeout(openingTimer);
+  setStatusVisible(false);
+}
+
+function showStatusError(message, notice = false) {
+  finishOpening();
+  status.textContent = message;
+  status.classList.toggle('reader-notice', notice);
+  setStatusVisible(true);
+}
+
 function applyAppearance(element) {
   if (!theme) return;
   const { mode, tokens } = theme;
@@ -47,7 +86,8 @@ function applyAppearance(element) {
     preference: mode,
     tokens: {
       accent: tokens.primary,
-      background: tokens.background,
+      // EmbedPDF also uses its app background while the document opens.
+      background: tokens.mutedSurface,
       surface: tokens.background,
       'surface-raised': tokens.elevated,
       canvas: tokens.mutedSurface,
@@ -61,6 +101,7 @@ function applyAppearance(element) {
 
 host.onReady(context => {
   ({ theme, locale } = context);
+  directory = context.directory;
   if (!paperPreference) {
     paperStorage = context.features?.deviceStorage ? { scope: 'device' } : undefined;
     paperPreference = host.storage.get('paper-color', paperStorage).then(saved => {
@@ -69,13 +110,15 @@ host.onReady(context => {
   }
   document.documentElement.lang = locale;
   document.documentElement.style.colorScheme = theme.mode;
+  document.documentElement.style.setProperty('--oc-pdf-canvas', theme.tokens.mutedSurface);
   for (const name of ['background', 'foreground', 'muted']) {
     document.documentElement.style.setProperty(`--oc-${name}`, theme.tokens[name]);
   }
   if (current) {
     current.element.locale = locale;
     applyAppearance(current.element);
-  } else {
+  }
+  if (opening) {
     status.textContent = text('Opening PDF…', '正在打开 PDF…');
   }
 });
@@ -113,16 +156,40 @@ async function fetchAsset(name) {
   return response;
 }
 
-function loadReaderAssets() {
-  readerAssets ??= Promise.all([
-    fetchAsset('embedpdf-worker.js').then(response => response.text()),
-    fetchAsset('cjk-font.json').then(response => response.json())
-      .then(base64 => Uint8Array.from(atob(base64), character => character.charCodeAt(0))),
-  ]).catch(error => {
-    readerAssets = undefined;
+async function loadGzipAsset(name) {
+  const response = await fetchAsset(name);
+  const encoded = await response.json();
+  const packed = Uint8Array.fromBase64
+    ? Uint8Array.fromBase64(encoded)
+    : Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
+  const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
+}
+
+function loadWorkerSource() {
+  workerSource ??= fetchAsset('embedpdf-worker.js').then(response => response.text()).catch(error => {
+    workerSource = undefined;
     throw error;
   });
-  return readerAssets;
+  return workerSource;
+}
+
+function loadCjkFont() {
+  fontBytes ??= loadGzipAsset('cjk-font-gzip.json')
+    .then(bytes => new Uint8Array(bytes))
+    .catch(error => {
+      fontBytes = undefined;
+      throw error;
+    });
+  return fontBytes;
+}
+
+function loadPdfium() {
+  wasmBytes ??= loadGzipAsset('pdfium-wasm.json').catch(error => {
+    wasmBytes = undefined;
+    throw error;
+  });
+  return wasmBytes;
 }
 
 function startWorker(source) {
@@ -139,6 +206,73 @@ function startWorker(source) {
     URL.revokeObjectURL(url);
     throw error;
   }
+}
+
+function createPdfEngine(workerScript, wasm) {
+  return localEngine({
+    worker: () => startWorker(workerScript),
+    wasmLoader: () => wasm,
+    encoderWorker: false,
+  });
+}
+
+async function enableAnnotationFont(state, engine) {
+  if (current !== state) return;
+  try {
+    const data = await loadCjkFont();
+    if (current !== state) return;
+    const font = await engine.fonts.register({
+      key: 'droid-sans-fallback', familyName: 'Droid Sans Fallback', data,
+    });
+    if (current !== state) return;
+    // The engine emits fonts.changed, invalidating existing page pictures.
+    await engine.fonts.addFallback(font);
+    if (current !== state) return;
+    state.fontReady = true;
+    state.element.readOnly = state.readOnly;
+  } catch (error) {
+    if (current !== state) return;
+    console.error(error);
+    showStatusError(text('Could not load the annotation font. Reopen the file to enable editing.', '无法加载批注字体，请重新打开 PDF 后再编辑。'), true);
+  }
+}
+
+function watchFirstPicture(state, stage, render, engine) {
+  const { element } = state;
+  let restored = !element.hasAttribute('data-oc-restoring-view');
+  let frame;
+
+  function checkPicture() {
+    if (!restored || frame !== undefined || current !== state) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      if (current !== state) return;
+      const page = stage.getCurrentPage();
+      if (!page) return;
+      const { status } = render.getPictureState(page, 'stage');
+      if (status !== 'ready' && status !== 'error' && status !== 'forbidden') return;
+      element.removeAttribute('data-oc-restoring-view');
+      finishOpening();
+      stopPicture();
+      // Present the page before the font download competes with first paint.
+      if (!state.fontReady) frame = requestAnimationFrame(() => enableAnnotationFont(state, engine));
+    });
+  }
+
+  const stopPicture = render.onPictureStateChanged(event => {
+    if (event.view === 'stage') checkPicture();
+  });
+  checkPicture();
+  return {
+    restored() {
+      restored = true;
+      checkPicture();
+    },
+    stop() {
+      cancelAnimationFrame(frame);
+      stopPicture();
+    },
+  };
 }
 
 function watchFile(file, viewer) {
@@ -169,17 +303,22 @@ function watchFile(file, viewer) {
 
 host.onFileOpen(async file => {
   if (file.encoding !== 'binary' || !file.bytes.byteLength) {
+    finishOpening();
     host.reportFileUnsupported();
     return;
   }
   if (current?.path === file.path &&
       (sameBytes(current.savedBytes, file.bytes) || sameBytes(current.snapshot?.bytes, file.bytes))) {
     current.readOnly = file.readOnly;
-    current.element.readOnly = file.readOnly;
+    current.element.readOnly = file.readOnly || !current.fontReady;
     return;
   }
 
   const element = document.createElement('embedpdf-viewer');
+  current?.stopRemembering?.();
+  const position = readingPositionKey(directory, file.path);
+  const positionStorage = paperStorage;
+  const savedPosition = host.storage.get(position.key, positionStorage).catch(() => undefined);
   const state = {
     element,
     path: file.path,
@@ -190,33 +329,46 @@ host.onFileOpen(async file => {
   };
   current = state;
   reader.replaceChildren();
-  status.textContent = text('Opening PDF…', '正在打开 PDF…');
-  status.hidden = false;
+  showOpening();
 
-  let workerSource;
-  let cjkFont;
+  const wasm = loadPdfium();
+  // Observe early failure before the viewer takes over this promise.
+  void wasm.catch(() => {});
+  let workerScript;
   try {
-    const [assets] = await Promise.all([loadReaderAssets(), paperPreference]);
-    [workerSource, cjkFont] = assets;
+    const [source, saved] = await Promise.all([loadWorkerSource(), savedPosition, paperPreference]);
+    workerScript = source;
+    if (saved?.identity === position.identity) state.viewpoint = saved.viewpoint;
   } catch (error) {
     if (current !== state) return;
     console.error(error);
-    status.textContent = text('Could not load the PDF reader. Reopen the file to retry.', '无法加载 PDF 阅读器。请关闭文件后重试。');
+    showStatusError(text('Could not load the PDF reader. Reopen the file to retry.', '无法加载 PDF 阅读器。请关闭文件后重试。'));
     return;
   }
   if (current !== state) return;
+  element.toggleAttribute('data-oc-restoring-view', canRestore(state.viewpoint));
+  let engine;
   element.config = {
+    fallback: false,
     src: { kind: 'bytes', bytes: file.bytes.slice() },
-    engine: {
-      worker: () => startWorker(workerSource),
-      encoderWorker: false,
-      fallbackFonts: [{ key: 'droid-sans-fallback', familyName: 'Droid Sans Fallback', data: cjkFont }],
+    // The factory lets EmbedPDF close the engine when this viewer unmounts.
+    engine: () => {
+      const standby = warmedEngine;
+      warmedEngine = undefined;
+      // A failed preload can be retried with a new WASM promise.
+      if (standby && wasm !== startupWasm) void standby.destroy().catch(console.error);
+      engine = wasm === startupWasm && standby ? standby : createPdfEngine(workerScript, wasm);
+      return engine;
     },
     locale,
     strings,
     appState: { paperColor },
-    plugins: { annotation: { tools: annotationTools } },
-    readOnly: state.readOnly,
+    plugins: {
+      stage: { openingViewpoint: state.viewpoint },
+      annotation: { tools: annotationTools },
+      render: { tiles: { quantize: TILE_ZOOM_LEVELS, settleMs: 0 } },
+    },
+    readOnly: true,
     icons: { 'ask-ai': askIcon },
     layout: layout => layout
       .replace('selection:copy', 'openchamber:ask-selection')
@@ -290,9 +442,33 @@ host.onFileOpen(async file => {
     style.textContent = viewerControlsCss;
     element.shadowRoot.append(style);
     watchFile(state, element.viewer);
+    const handOffToViewer = () => {
+      if (current === state) finishOpening();
+    };
+    element.viewer.documents.onLocked(handOffToViewer);
+    element.viewer.documents.onOpenFailed(handOffToViewer);
+    element.viewer.watch(
+      () => element.viewer.tryGet(StageToken),
+      stage => {
+        state.stopRemembering?.();
+        state.stopRemembering = undefined;
+        const render = element.viewer.tryGet(RenderToken);
+        if (!stage || !render || current !== state) return;
+        const actions = element.viewer.tryGet(ActionsToken);
+        const picture = watchFirstPicture(state, stage, render, engine);
+        const stopRemembering = rememberReadingPosition(stage, actions, state.viewpoint, viewpoint => {
+          state.viewpoint = viewpoint;
+          void host.storage.set(position.key, { identity: position.identity, viewpoint }, positionStorage).catch(console.error);
+        }, picture.restored);
+        state.stopRemembering = () => {
+          picture.stop();
+          stopRemembering();
+        };
+      },
+      { immediate: true },
+    );
   }, { once: true });
   reader.replaceChildren(element);
-  status.hidden = true;
 });
 
 host.onFileSnapshot(async () => {
@@ -321,6 +497,18 @@ host.onFileSaved(version => {
   host.reportFileChange({ dirty: current.version !== current.savedVersion, edited: false });
 });
 
+// Start the engine as soon as this file-editor iframe runs, while the host
+// prepares the PDF and the reader looks up its last position.
+showOpening(Math.max(0, OPENING_HINT_DELAY - performance.now()));
+const startupWasm = loadPdfium();
+void startupWasm.catch(() => {});
+void loadWorkerSource().then(source => {
+  warmedEngine = createPdfEngine(source, startupWasm);
+  warmedEngine.warmup();
+}).catch(() => {
+  // The normal open path retries missing assets and reports startup errors.
+});
+
 async function quoteInChat(file, context, pageRefs, readText, isNote = false) {
   const documents = context.get(DocumentsToken);
   const pages = pageRefs.map(page => documents.getPageIndex(page) + 1).filter(page => page > 0);
@@ -328,7 +516,7 @@ async function quoteInChat(file, context, pageRefs, readText, isNote = false) {
     const selected = (await readText()).trim();
     if (current !== file || !selected) return;
     const excerpt = selected.length > 8000 ? `${selected.slice(0, 8000)}…` : selected;
-    const quote = excerpt.split(/\r?\n/).map(line => `> ${line}`).join('\n');
+    const quote = excerpt.split(/\r?\n/).map(line => `> ${line}`).join(isNote ? '\n' : '  \n');
     const first = pages.at(0);
     const last = pages.at(-1);
     const locator = first === last ? `p. ${first}` : `pp. ${first}–${last}`;

@@ -1,7 +1,9 @@
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { parseManifest } from '@openchamber/sdk/schemas';
 import { build } from 'esbuild';
+import packedPdfium from '@embedpdf/engine-runtime-wasm32/wasm-inline';
 import { highlightGeometry } from './embedpdf-highlight.mjs';
 
 const manifest = parseManifest(JSON.parse(await readFile('package.json', 'utf8')));
@@ -9,13 +11,28 @@ if (!manifest.ok) throw new Error(manifest.message);
 
 const output = 'dist';
 await mkdir(output, { recursive: true });
+// This extension always supplies a classic Worker and its WASM explicitly.
+// Do not embed the portable viewer's other boot paths in the UI script.
+const workerOnly = {
+  name: 'pdfium-worker-only',
+  setup(build) {
+    build.onResolve({
+      filter: /^(?:#inline-transport|@embedpdf\/engine-runtime-wasm32\/wasm-inline|\.\/embedpdf-worker\.source-[^/]+\.js)$/,
+    }, ({ path }) => ({ path, namespace: 'unused-pdfium-fallback' }));
+    build.onLoad({ filter: /.*/, namespace: 'unused-pdfium-fallback' }, () => ({
+      contents: 'throw new Error("The PDF Reader requires its bundled PDFium worker and WASM asset.");',
+    }));
+  },
+};
 const { metafile } = await build({
   entryPoints: ['src/reader.js'],
-  outfile: join(output, 'reader.js'),
+  outdir: output,
+  chunkNames: 'chunks/[name]-[hash]',
   bundle: true,
   loader: { '.css': 'text' },
-  plugins: [highlightGeometry],
-  format: 'iife',
+  plugins: [highlightGeometry, workerOnly],
+  format: 'esm',
+  splitting: true,
   target: 'es2022',
   minify: true,
   metafile: true,
@@ -27,9 +44,11 @@ for (const file of ['index.html', 'style.css', 'pdf.svg']) {
   await copyFile(join('src', file), join(output, file));
 }
 await copyFile(join('node_modules', '@embedpdf', 'viewer', 'dist', 'embedpdf-worker.js'), join(output, 'embedpdf-worker.js'));
+// OpenChamber 2.8.1 serves JSON but not .wasm extension assets.
+await writeFile(join(output, 'pdfium-wasm.json'), JSON.stringify(packedPdfium));
 const cjkFont = await readFile(join('assets', 'DroidSansFallbackFull.ttf'));
 // The extension host serves JSON but does not serve raw font files.
-await writeFile(join(output, 'cjk-font.json'), JSON.stringify(cjkFont.toString('base64')));
+await writeFile(join(output, 'cjk-font-gzip.json'), JSON.stringify(gzipSync(cjkFont).toString('base64')));
 await copyFile(join('assets', 'DroidSansFallback.NOTICE.txt'), join(output, 'DroidSansFallback.NOTICE.txt'));
 
 const packages = new Set(
@@ -37,6 +56,7 @@ const packages = new Set(
     .map(path => /node_modules\/(@[^/]+\/[^/]+|[^/]+)\//.exec(path)?.[1])
     .filter(Boolean),
 );
+packages.add('@embedpdf/engine-runtime-wasm32');
 const notices = await Promise.all([...packages].sort().map(async name => {
   const directory = join('node_modules', name);
   const { version, license } = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));

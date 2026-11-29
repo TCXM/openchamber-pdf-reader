@@ -4,7 +4,7 @@ An OpenChamber 2.8.1+ extension that opens PDFs in **Files** using [EmbedPDF](ht
 
 ## Install
 
-Download `openchamber-pdf-reader-0.1.19.zip` from [GitHub Releases](https://github.com/TCXM/openchamber-pdf-reader/releases/latest), then install it from **Settings → Extensions** in OpenChamber. Open a `.pdf` in **Files**. Disabling the extension restores OpenChamber's built-in preview.
+Download the `openchamber-pdf-reader-*.zip` asset from [GitHub Releases](https://github.com/TCXM/openchamber-pdf-reader/releases/latest), then install it from **Settings → Extensions** in OpenChamber. Open a `.pdf` in **Files**. Disabling the extension restores OpenChamber's built-in preview.
 
 ## Build from source
 

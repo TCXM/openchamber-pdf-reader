@@ -119,7 +119,7 @@ function buildReadingOrder(layout, createLayout, repairs) {
           next++;
         }
         const offset = raw - chunkStart;
-        const chunk = readVisualText(visual, (a, b) => slice(a + offset, b + offset), chunkStart, cursor);
+        const chunk = readVisualText(visual, (a, b) => slice(a + offset, b + offset), chunkStart, cursor, false);
         reordered += raw < previousEnd ? ` ${chunk}` : chunk;
         previousEnd = next;
       }
@@ -135,17 +135,34 @@ function buildReadingOrder(layout, createLayout, repairs) {
     read,
   };
 }
-// PDFium can emit a synthetic newline between raised and lowered glyphs.
-// Only discard it when both glyphs belong to the same visual line.
-export function readVisualText(layout, slice, from, to) {
-  const gaps = layout?.inlineGaps?.(from, to) ?? [];
+const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff01-\uff60]/u;
+const pageParagraphWraps = new WeakMap();
+
+export function readVisualText(layout, slice, from, to, unwrap = true) {
+  const gaps = layout?.textGaps?.(from, to) ?? [];
   let cursor = from;
   let text = '';
-  for (const [start, end] of gaps) {
+  for (const { start, end, nextLine } of gaps) {
     const gap = slice(start, end);
     if (!/[\r\n]/.test(gap)) continue;
-    text += slice(cursor, start) + gap.replace(/[\r\n]+/g, '');
+    if (nextLine === null) {
+      // Synthetic line break between glyphs in the same visual line.
+      text += slice(cursor, start) + gap.replace(/[\r\n]+/g, '');
+    } else {
+      if (!unwrap || !/^[^\S\r\n]*(?:\r\n|\n|\r)[^\S\r\n]*$/.test(gap)) continue;
+      if (!pageParagraphWraps.has(layout)) pageParagraphWraps.set(layout, paragraphWraps(layout.visualLines(), slice));
+      if (!pageParagraphWraps.get(layout).has(nextLine)) continue;
+
+      const prefix = slice(cursor, start).trimEnd();
+      const tail = prefix.at(-1) ?? '';
+      const head = slice(end, end + 1);
+      // Preserve a printed hyphen; a discretionary soft hyphen can disappear.
+      const joinedWord = /[\u00ad\u002d\u2010]/.test(tail);
+      const noSpace = joinedWord || (eastAsian.test(tail) && eastAsian.test(head));
+      text += prefix.replace(/\u00ad$/, '') + (noSpace ? '' : ' ');
+    }
     cursor = end;
   }
   return text + slice(cursor, to);
 }
+import { paragraphWraps } from './paragraph-layout.js';

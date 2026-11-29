@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PDF Reader</title>
   <link rel="stylesheet" href="./style.css">
-  <script defer src="./reader.js"></script>
+  <link rel="preload" href="./embedpdf-worker.js" as="fetch" crossorigin>
+  <link rel="preload" href="./pdfium-wasm.json" as="fetch" crossorigin>
+  <script type="module" src="./reader.js"></script>
 </head>
 <body>
   <main id="reader" aria-label="PDF Reader"></main>
-  <p id="status" role="status">Opening PDF…</p>
+  <p id="status" role="status" aria-hidden="true">Opening PDF…</p>
 </body>
 </html>
