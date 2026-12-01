@@ -134,8 +134,14 @@ segments: (range) => textSegmentsForRange(layout, range.start, range.count),
 \t\tlet lastGlyph;
 \t\tlet charCountAcc = 0;`);
       source = replaceOnce(source, '\t\t\t\tif (avg > 0 && Math.abs(b.left - prevRight) > CHAR_DISTANCE_FACTOR * avg) flush();', `\
+				const gap = b.left - prevRight;
+				const previous = layout.glyphs[lastGlyph].loose;
+				// PDFium already put these glyphs in one run. Justified prose
+				// can space words farther apart than their average glyph width.
+				const justifiedSpace = gap > 0 && gap <= 1.55 * Math.max(previous.top - previous.bottom, b.top - b.bottom)
+					&& verticalOverlap(previous, b) >= VERTICAL_OVERLAP_THRESHOLD;
 				if (bands ? bands[lastGlyph] !== bands[ci]
-					: avg > 0 && Math.abs(b.left - prevRight) > CHAR_DISTANCE_FACTOR * avg) flush();`);
+					: avg > 0 && Math.abs(gap) > CHAR_DISTANCE_FACTOR * avg && !justifiedSpace) flush();`);
       source = replaceOnce(source, '\t\t\t\tcharCount: charCountAcc,', `\
 \t\t\t\tinkBottom,
 \t\t\t\tinkTop,
