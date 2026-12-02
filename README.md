@@ -20,7 +20,15 @@ Select a passage and click **Ask AI** to add the quote, file path, and page numb
 
 ## Install
 
-Download the `openchamber-pdf-reader-*.zip` asset from [GitHub Releases](https://github.com/TCXM/openchamber-pdf-reader/releases/latest), then install it from **Settings → Extensions** in OpenChamber. Open a `.pdf` in **Files**. Disabling the extension restores OpenChamber's built-in preview.
+In **Settings → Extensions**, paste this GitHub repository URL:
+
+```text
+https://github.com/TCXM/openchamber-pdf-reader
+```
+
+The default branch includes the built extension, so no download or build step is needed. To install a specific version, use its `openchamber-pdf-reader-*.zip` asset from [GitHub Releases](https://github.com/TCXM/openchamber-pdf-reader/releases/latest).
+
+Open a `.pdf` in **Files**. Disabling the extension restores OpenChamber's built-in preview.
 
 ## Build from source
 
@@ -32,6 +40,8 @@ npm run build
 ```
 
 In **Settings → Extensions**, add the absolute path to the built checkout to try a local build.
+
+When publishing, update the default branch's `dist/` from the same clean build as the release ZIP so repository installs use the same version.
 
 ## Read and annotate
 

@@ -1,0 +1,1 @@
+import{T as o,V as n,W as e,fa as i,r as t,s as a}from"./chunk-LYCKG3NW.js";function m(){return e(t)}var p=i(a),c=Object.freeze([]);function b(u){let r=n();return o(s=>s.tryCapability(t,r??void 0)?.listPending(void 0)??c)}export{m as a,p as b,b as c};
