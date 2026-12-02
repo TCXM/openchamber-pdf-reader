@@ -15,15 +15,32 @@
   <p id="status" role="status" aria-hidden="true">Opening PDF…</p>
   <dialog id="note-font-dialog" aria-labelledby="note-font-title">
     <h2 id="note-font-title"></h2>
-    <label for="note-font-families"></label>
-    <select id="note-font-families"></select>
-    <div id="note-font-custom" hidden>
-      <label for="note-font-name"></label>
-      <input id="note-font-name" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="note-font-help">
+    <div class="note-font-field" data-font-script="latin">
+      <label for="note-font-latin"></label>
+      <select id="note-font-latin"></select>
+      <div class="note-font-custom" hidden>
+        <label for="note-font-latin-name"></label>
+        <input id="note-font-latin-name" maxlength="128" autocomplete="off" spellcheck="false">
+      </div>
     </div>
-    <p id="note-font-help"></p>
+    <div class="note-font-field" data-font-script="chinese">
+      <label for="note-font-chinese"></label>
+      <select id="note-font-chinese"></select>
+      <div class="note-font-custom" hidden>
+        <label for="note-font-chinese-name"></label>
+        <input id="note-font-chinese-name" maxlength="128" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
     <button type="button" id="note-font-list" hidden></button>
-    <p id="note-font-preview"></p>
+    <p id="note-font-help" role="status"></p>
+    <div id="note-font-downloads" hidden>
+      <p id="note-font-download-hint"></p>
+      <div class="note-font-download-actions">
+        <button type="button" data-download-font="Lora" hidden></button>
+        <button type="button" data-download-font="LXGW WenKai Lite" hidden></button>
+      </div>
+    </div>
+    <p id="note-font-preview"><span>Aa Bb 123</span> · <span lang="zh">便签预览</span></p>
     <div class="dialog-actions">
       <button type="button" value="cancel"></button>
       <button type="button" value="save"></button>

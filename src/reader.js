@@ -5,7 +5,7 @@ import { highlightDefaults } from './annotation-colors.js';
 import { commentKey, inlineCommentSurface, inlineCommentTarget } from './inline-comment.js';
 import { MARGIN_NOTE_LAYOUT_EVENT, marginNotesOf } from './margin-notes.js';
 import { MARGIN_CACHE_VERSION, marginCacheBounds, pdfLayoutIdentity, readMarginCache } from './margin-note-cache.js';
-import { chooseNoteFont, normalizeNoteFont, noteFontStack } from './note-font-picker.js';
+import { chooseNoteFonts, normalizeNoteFonts, noteFontStack } from './note-font-picker.js';
 import { canRestore, isPaperOffscreen, readingPositionKey, rememberReadingPosition, savedCanvas } from './reading-position.js';
 import viewerControlsCss from './viewer-controls.css';
 import { readViewerAsset } from './viewer-assets.js';
@@ -33,7 +33,7 @@ let directory;
 
 const marginFontSizes = [11, 12, 15];
 let marginFontSize = 12;
-let marginFontFamily = '';
+let marginFonts = normalizeNoteFonts();
 const marginFontCommands = marginFontSizes.map(size => ({
   id: `openchamber:margin-font-${size}`,
   label: `${size} px`,
@@ -48,8 +48,9 @@ const marginFontCommands = marginFontSizes.map(size => ({
 
 function applyMarginFont(element) {
   element.style.setProperty('--oc-margin-note-font-size', `${marginFontSize}px`);
-  element.style.setProperty('--oc-margin-note-font', noteFontStack(marginFontFamily));
-  element.appState = { ...element.appState, marginFontSize, marginFontFamily };
+  element.style.setProperty('--oc-margin-note-font', noteFontStack(marginFonts.latin));
+  element.style.setProperty('--oc-margin-note-font-chinese', noteFontStack(marginFonts.chinese));
+  element.appState = { ...element.appState, marginFontSize, marginFontKey: JSON.stringify(marginFonts) };
 }
 
 const paperColors = {
@@ -139,7 +140,7 @@ host.onReady(context => {
         if (marginFontSizes.includes(saved)) marginFontSize = saved;
       }).catch(console.error),
       paperStorage && host.storage.get('margin-note-font-family', paperStorage).then(saved => {
-        marginFontFamily = normalizeNoteFont(saved);
+        marginFonts = normalizeNoteFonts(saved);
       }).catch(console.error),
     ]);
   }
@@ -394,12 +395,12 @@ function watchMarginFrame(state, viewer, stage, render) {
     queueMicrotask(() => {
       pending = false;
       if (stopped) return;
-      const { marginNotes, marginFontSize, marginFontFamily } = element.appState;
+      const { marginNotes, marginFontSize, marginFontKey } = element.appState;
       const rotation = stage.getSettings().viewRotation;
-      const bounds = marginNotes ? marginCacheBounds(marginCache.entries, marginFontSize, marginFontFamily, rotation)
+      const bounds = marginNotes ? marginCacheBounds(marginCache.entries, marginFontSize, marginFontKey, rotation)
         : original;
       if (openingCanvas && marginNotes && rotation === openingCanvas.rotation &&
-          marginFontSize === state.openingFontSize && marginFontFamily === state.openingFontFamily) {
+          marginFontSize === state.openingFontSize && marginFontKey === state.openingFontKey) {
         if (bounds.left >= openingCanvas.left && bounds.right >= openingCanvas.right) openingCanvas = null;
         else {
           bounds.left = Math.max(bounds.left, openingCanvas.left);
@@ -421,8 +422,8 @@ function watchMarginFrame(state, viewer, stage, render) {
   };
   element.addEventListener(MARGIN_NOTE_LAYOUT_EVENT, onLayout);
   const stopWatching = viewer.watch(() => {
-    const { marginNotes, marginFontSize, marginFontFamily, marginCacheReady } = element.appState;
-    return `${marginNotes}:${marginFontSize}:${marginCacheReady}:${stage.getSettings().viewRotation}:${marginFontFamily}`;
+    const { marginNotes, marginFontSize, marginFontKey, marginCacheReady } = element.appState;
+    return `${marginNotes}:${marginFontSize}:${marginCacheReady}:${stage.getSettings().viewRotation}:${marginFontKey}`;
   }, updateFrame, { immediate: true });
   const stopInvalidation = render.onInvalidated(({ pages, scope }) => {
     if (scope === 'content' && marginCache.installingFallback) return;
@@ -516,7 +517,7 @@ host.onFileOpen(async file => {
   const compactPanels = matchMedia('not (pointer: coarse)').matches;
   state.openingCanvas = canRestore(state.viewpoint) ? savedCanvas(state.viewpoint) : null;
   state.openingFontSize = marginFontSize;
-  state.openingFontFamily = marginFontFamily;
+  state.openingFontKey = JSON.stringify(marginFonts);
   const rotation = state.openingCanvas?.rotation ?? 0;
   let engine;
   element.config = {
@@ -533,7 +534,7 @@ host.onFileOpen(async file => {
     },
     locale,
     strings,
-    appState: { paperColor, marginNotes: true, marginCache: state.marginCache, marginFontSize, marginFontFamily, marginCacheReady: false },
+    appState: { paperColor, marginNotes: true, marginCache: state.marginCache, marginFontSize, marginFontKey: state.openingFontKey, marginCacheReady: false },
     plugins: {
       stage: { openingViewpoint: state.viewpoint, viewRotation: rotation, pageFrame: {
         top: 0,
@@ -567,12 +568,12 @@ host.onFileOpen(async file => {
       {
         id: 'openchamber:note-font',
         label: text('Font…', '字体…'),
-        run: () => chooseNoteFont(marginFontFamily, text, family => {
-          if (marginFontFamily === family) return;
-          marginFontFamily = family;
+        run: () => chooseNoteFonts(marginFonts, text, fonts => {
+          if (marginFonts.latin === fonts.latin && marginFonts.chinese === fonts.chinese) return;
+          marginFonts = fonts;
           if (current) applyMarginFont(current.element);
-          if (paperStorage) void host.storage.set('margin-note-font-family', family, paperStorage).catch(console.error);
-        }),
+          if (paperStorage) void host.storage.set('margin-note-font-family', fonts, paperStorage).catch(console.error);
+        }, url => host.openUrl(url)),
       },
       {
         id: 'openchamber:margin-notes',

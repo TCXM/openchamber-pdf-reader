@@ -1,4 +1,4 @@
-export const MARGIN_CACHE_VERSION = 7;
+export const MARGIN_CACHE_VERSION = 9;
 
 export async function pdfLayoutIdentity(bytes) {
   if (globalThis.crypto?.subtle) {
@@ -15,10 +15,10 @@ export async function pdfLayoutIdentity(bytes) {
   return `${bytes.length}:${forward >>> 0}:${backward >>> 0}`;
 }
 
-export function marginCacheBounds(entries, fontSize, fontFamily, rotation = 0) {
+export function marginCacheBounds(entries, fontSize, fontKey, rotation = 0) {
   const bounds = { left: 0, right: 0 };
   for (const entry of Object.values(entries)) {
-    if (entry.fontSize !== fontSize || entry.fontFamily !== fontFamily || entry.viewRotation !== rotation) continue;
+    if (entry.fontSize !== fontSize || entry.fontKey !== fontKey || entry.viewRotation !== rotation) continue;
     bounds.left = Math.max(bounds.left, entry.bounds.left);
     bounds.right = Math.max(bounds.right, entry.bounds.right);
   }

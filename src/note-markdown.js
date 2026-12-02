@@ -1,6 +1,20 @@
 import MarkdownIt from 'markdown-it';
+import { tex } from '@mdit/plugin-tex';
+import { ParseError, renderToString } from 'katex';
 
-const markdown = new MarkdownIt({ html: false }).disable('table');
+function renderMath(content, displayMode) {
+  return renderToString(content, {
+    displayMode,
+    output: 'mathml',
+    trust: false,
+    strict: 'ignore',
+    maxExpand: 200,
+    maxSize: 20,
+  });
+}
+
+const markdown = new MarkdownIt({ html: false }).disable('table')
+  .use(tex, { delimiters: 'all', render: renderMath });
 const tags = {
   heading_open: ['span', 'oc-note-heading'],
   paragraph_open: ['span', 'oc-note-paragraph'],
@@ -14,9 +28,29 @@ const tags = {
   link_open: ['span', 'oc-note-link-text'],
 };
 
+function formula(jsx, token, key) {
+  const display = token.type === 'math_block';
+  const className = display ? 'oc-note-math oc-note-math-block' : 'oc-note-math';
+  try {
+    // Only KaTeX's generated MathML is inserted. Raw Markdown HTML is disabled.
+    return jsx('span', {
+      className,
+      dangerouslySetInnerHTML: { __html: renderMath(token.content, display) },
+    }, key);
+  } catch (error) {
+    if (!(error instanceof ParseError || error instanceof RangeError)) throw error;
+    const closing = { '\\(': '\\)', '\\[': '\\]' }[token.markup] ?? token.markup;
+    const gap = display ? '\n' : '';
+    return jsx('span', {
+      className,
+      children: `${token.markup}${gap}${token.content}${closing}`,
+    }, key);
+  }
+}
+
 // The whole sticky note is a button. Build phrasing content rather than
 // inserting HTML, focusable links, or images from the PDF.
-export function renderNoteMarkdown(jsx, source) {
+export function renderNoteMarkdown(jsx, source, renderText) {
   const root = { children: [] };
   const stack = [root];
   function render(tokens) {
@@ -25,7 +59,8 @@ export function renderNoteMarkdown(jsx, source) {
       const { type, content } = token;
       if (token.hidden) continue;
       if (type === 'inline') render(token.children);
-      else if (type === 'text' || type === 'text_special' || type === 'image') current.children.push(content);
+      else if (type === 'text' || type === 'text_special' || type === 'image') current.children.push(renderText(jsx, content));
+      else if (type === 'math_inline' || type === 'math_block') current.children.push(formula(jsx, token, current.children.length));
       else if (type === 'softbreak' || type === 'hardbreak') current.children.push('\n');
       else if (type === 'code_inline') current.children.push(jsx('code', { children: content }, current.children.length));
       else if (type === 'code_block' || type === 'fence') current.children.push(jsx('code', {

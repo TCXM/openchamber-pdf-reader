@@ -71,17 +71,23 @@ body {
   font: inherit;
 }
 
-#note-font-name, #note-font-families {
+.note-font-field :is(input, select) {
   width: 100%;
   margin-top: 4px;
 }
 
-#note-font-custom, #note-font-list {
+.note-font-custom, .note-font-field + .note-font-field, #note-font-list {
   margin-top: 8px;
 }
 
-#note-font-help {
+#note-font-help, #note-font-download-hint {
   color: var(--oc-muted, GrayText);
+}
+
+.note-font-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 #note-font-preview {

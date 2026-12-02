@@ -43,6 +43,27 @@
   font-weight: 700;
 }
 
+.oc-note-body .oc-note-chinese {
+  font-family: var(--oc-margin-note-font-chinese, system-ui, sans-serif);
+}
+
+.oc-note-math {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  white-space: normal;
+  vertical-align: middle;
+}
+
+.oc-note-math-block {
+  display: block;
+  margin-block: 0.3em;
+}
+
+.oc-note-math math {
+  font-family: math;
+}
+
 .oc-note-body :is(.oc-note-heading, .oc-note-paragraph, .oc-note-quote, .oc-note-list, .oc-note-code-block, .oc-note-rule) {
   display: block;
 }

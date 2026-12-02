@@ -13,8 +13,16 @@ const STAGGER = [0, 13, 5, 22, 9, 17];
 export const MARGIN_NOTE_LAYOUT_EVENT = 'oc-pdf-margin-note-layout';
 const EMPTY = [];
 const notesByThreadList = new WeakMap();
-const markdownSyntax = /[*_`~\\[<!&]|^ {0,3}(?:[#>+=-]|[0-9]+[.)])|^(?: {4}|\t)/m;
+const markdownSyntax = /[*_`~$\\[<!&]|^ {0,3}(?:[#>+=-]|[0-9]+[.)])|^(?: {4}|\t)/m;
+const chineseRuns = /((?:[\p{Script=Han}\u3000-\u303f\uff01-\uff60]\p{Variation_Selector}*)+)/u;
 let markdownModule;
+
+function renderNoteText(jsx, text) {
+  const runs = text.split(chineseRuns);
+  if (runs.length === 1) return text;
+  return runs.map((run, index) => index % 2 === 0 ? run :
+    jsx('span', { className: 'oc-note-chinese', lang: 'zh', children: run }, index));
+}
 
 export function marginNotesOf(threads) {
   if (notesByThreadList.has(threads)) return notesByThreadList.get(threads);
@@ -123,7 +131,8 @@ function measureNoteCards(cards) {
       sizes[card.dataset.noteKey] = { width, height, inkBottom };
       // Grow wide before growing tall. Check the full text box even when
       // the preview is clipped by the page-height limit.
-      return inkBottom + body.offsetTop > Math.min(MIN_NOTE_SIZE, height);
+      return inkBottom + body.offsetTop > Math.min(MIN_NOTE_SIZE, height) ||
+        [...body.querySelectorAll('.oc-note-math')].some(math => math.scrollWidth > math.clientWidth);
     });
     if (!pending.length) break;
   }
@@ -147,7 +156,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     const [paperScan, setPaperScan] = useState(null);
     const [revision, setRevision] = useState(0);
     const overlay = useRef(null);
-    const { marginNotes: enabled, marginCache, marginFontSize: fontSize, marginFontFamily: fontFamily, marginCacheReady } = useSettings();
+    const { marginNotes: enabled, marginCache, marginFontSize: fontSize, marginFontKey: fontKey, marginCacheReady } = useSettings();
     const commands = useCommands();
     const translate = useTranslator();
     const pageNotes = useAnnotations(annotations => enabled && marginCacheReady
@@ -161,7 +170,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     const pageRef = page.ref;
     const pageId = pageRef.objectNumber;
     const signature = useMemo(() => marginPageSignature(pageNotes), [pageNotes]);
-    const cacheKey = `${page.pageIndex}:${viewRotation}:${fontSize}:${fontFamily}`;
+    const cacheKey = `${page.pageIndex}:${viewRotation}:${fontSize}:${fontKey}`;
     const saved = marginCache.entries[cacheKey];
     const cached = hasNotes && saved?.signature === signature && !saved.stale && saved.rotation === rotation &&
       saved.width === page.width && saved.height === page.height && saved.cards.length === pageNotes.length
@@ -175,7 +184,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       markdownModule ??= import('./note-markdown.js').catch(error => {
         console.warn(error);
         markdownModule = undefined;
-        return { renderNoteMarkdown: (_, text) => text };
+        return { renderNoteMarkdown: renderNoteText };
       });
       void markdownModule.then(({ renderNoteMarkdown }) => {
         if (!cancelled) setRenderMarkdown(() => renderNoteMarkdown);
@@ -183,7 +192,9 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       return () => { cancelled = true; };
     }, [hasMarkdown, renderMarkdown]);
     const noteBodies = useMemo(() => new Map(pageNotes.map(({ text }) => [
-      text, renderMarkdown && markdownSyntax.test(text) ? renderMarkdown(jsx, text) : text,
+      text, renderMarkdown && markdownSyntax.test(text)
+        ? renderMarkdown(jsx, text, renderNoteText)
+        : renderNoteText(jsx, text),
     ])), [pageNotes, renderMarkdown]);
     const paperOffscreen = isPaperOffscreen(page, viewport);
     useEffect(() => render?.onInvalidated(({ pages, scope }) => {
@@ -243,7 +254,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       const indices = new Map(pageNotes.map((note, index) => [commentKey(note.annotation.ref), index]));
       const cards = notes.map(({ key, side, x, top, width, height }) =>
         ({ index: indices.get(key), side, x, top, width, height }));
-      const entry = { signature, bounds, cards, rotation, viewRotation, fontSize, fontFamily, width: page.width, height: page.height };
+      const entry = { signature, bounds, cards, rotation, viewRotation, fontSize, fontKey, width: page.width, height: page.height };
       const detail = { cacheKey, entry, persist: Boolean(paperScan.margins) };
       let cancelled = false;
       queueMicrotask(() => {
@@ -252,7 +263,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
         }
       });
       return () => { cancelled = true; };
-    }, [notes, cached, pageNotes, cacheKey, signature, rotation, viewRotation, fontSize, fontFamily, page.width, page.height, paperScan]);
+    }, [notes, cached, pageNotes, cacheKey, signature, rotation, viewRotation, fontSize, fontKey, page.width, page.height, paperScan]);
     if (!hasNotes) return null;
     const maxHeight = Math.min(MAX_NOTE_HEIGHT, page.height);
     if (!notes.length) {
