@@ -20,7 +20,7 @@ Select a passage and click **Ask AI** to add the quote, file path, and page numb
 
 ## Install
 
-In **Settings → Extensions**, paste this GitHub repository URL:
+In **Settings → Extensions** on OpenChamber **2.8.1 or later**, paste this GitHub repository URL:
 
 ```text
 https://github.com/TCXM/openchamber-pdf-reader
@@ -49,8 +49,9 @@ When publishing, update the default branch's `dist/` from the same clean build a
 - [See an example of Sepia paper and inline comments](docs/screenshots/sepia-annotations.webp).
 - Use **Annotate** for highlights, comments, text and ink, or **Shapes** to mark a figure. **Comments** lists annotations with comments and takes you to the relevant page.
 - With **Comments** closed, selecting a text markup with a comment opens its comment beside the annotation. To add one to a text markup, use the floating **Comment** icon. Edit in place and choose **Save** or press `Ctrl+Enter` / `Cmd+Enter`.
-- **View Controls → Margin notes** toggles the sticky notes. **Note text size** changes their type size independently of the PDF.
-- Sticky notes use [Lora](https://fonts.google.com/specimen/Lora) for English and [LXGW WenKai Lite](https://github.com/lxgw/LxgwWenKai-Lite) for Chinese. The reader prefers fonts installed on the device displaying OpenChamber (including standard LXGW WenKai) and loads bundled fonts as needed.
+- In **View Controls → Margin notes**, use **Show margin notes** to toggle sticky notes or **Font…** to preview and choose a font. The dropdown defaults to the system font. If the browser allows access to installed fonts, add them with **Show installed fonts**. You can also enter a font’s family name. Missing fonts or glyphs fall back to the system font.
+- **Note text size** changes the sticky notes’ type size independently of the PDF.
+- Optional downloads: [LXGW WenKai Lite](https://github.com/lxgw/LxgwWenKai-Lite/releases) for Chinese, [Lora](https://fonts.google.com/specimen/Lora) for Latin text, or [Noto Sans CJK](https://github.com/notofonts/noto-cjk/releases) for a sans-serif with Chinese coverage. Install the font on your reading device before selecting it.
 - When OpenChamber's file auto-save is on, annotations are saved as you make them. With auto-save off, use OpenChamber's file toolbar or `Ctrl+S` / `Cmd+S`. Annotations are stored in the PDF itself.
 - Select text in pointer mode or click an existing comment annotation on the PDF, then use the **Ask AI** icon in the floating toolbar. It puts the text, file path and PDF page number into the current chat draft without sending it.
 
@@ -69,5 +70,3 @@ The tools work on saved PDFs in the current workspace. Geometry uses unrotated P
 ## Third-party notices
 
 The viewer bundles [EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer), [markdown-it](https://github.com/markdown-it/markdown-it), and Droid Sans Fallback for CJK text annotations. The font is from Debian's `fonts-droid-fallback` package and is licensed under Apache-2.0; see [`assets/DroidSansFallback.NOTICE.txt`](assets/DroidSansFallback.NOTICE.txt). The build includes dependency notices in `dist/THIRD_PARTY_LICENSES.txt`.
-
-Sticky-note fonts are distributed under the SIL Open Font License 1.1: [LXGW WenKai Lite](assets/LXGWWenKaiLite.OFL.txt) v1.530 (subsetted for web delivery) and [Lora](assets/Lora.OFL.txt).

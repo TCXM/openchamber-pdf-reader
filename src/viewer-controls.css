@@ -29,7 +29,7 @@
   border-radius: 6px;
   color: #342c22;
   box-shadow: 0 1px 2px #17120d2b, 0 3px 7px #17120d20;
-  font: 400 var(--oc-margin-note-font-size, 12px)/1.4 "Lora", "LXGW WenKai Lite", var(--oc-pdf-panel-font, system-ui);
+  font: 400 var(--oc-margin-note-font-size, 12px)/1.4 var(--oc-margin-note-font, system-ui, sans-serif);
   text-align: start;
 }
 

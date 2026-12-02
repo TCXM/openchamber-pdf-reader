@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { parseManifest } from '@openchamber/sdk/schemas';
@@ -12,6 +12,10 @@ if (!manifest.ok) throw new Error(manifest.message);
 
 const output = 'dist';
 await mkdir(output, { recursive: true });
+// Remove the optional note fonts left by builds before they became device-only.
+const oldNoteFont = /^(?:Lora-Variable\.json|Lora\.OFL\.txt|LXGWWenKaiLite\.OFL\.txt|wenkai-(?:index|\d+)\.json)$/;
+await Promise.all((await readdir(output)).filter(file => oldNoteFont.test(file))
+  .map(file => rm(join(output, file), { force: true })));
 // This extension always supplies a classic Worker and its WASM explicitly.
 // Do not embed the portable viewer's other boot paths in the UI script.
 const workerOnly = {
@@ -28,12 +32,11 @@ const workerOnly = {
 const { metafile } = await build({
   entryPoints: ['src/reader.js'],
   outdir: output,
-  chunkNames: 'chunks/[name]-[hash]',
   bundle: true,
   loader: { '.css': 'text' },
   plugins: [highlightGeometry, workerOnly],
-  format: 'esm',
-  splitting: true,
+  // Relay rewrites the script URL but cannot follow imports inside the script.
+  format: 'iife',
   target: 'es2022',
   minify: true,
   metafile: true,
@@ -72,18 +75,6 @@ const cjkFont = await readFile(join('assets', 'DroidSansFallbackFull.ttf'));
 // The extension host serves JSON but does not serve raw font files.
 await writeFile(join(output, 'cjk-font-gzip.json'), JSON.stringify(gzipSync(cjkFont).toString('base64')));
 await copyFile(join('assets', 'DroidSansFallback.NOTICE.txt'), join(output, 'DroidSansFallback.NOTICE.txt'));
-for (const license of ['LXGWWenKaiLite.OFL.txt', 'Lora.OFL.txt']) {
-  await copyFile(join('assets', license), join(output, license));
-}
-const lora = await readFile(join('assets', 'Lora-Variable.ttf'));
-await writeFile(join(output, 'Lora-Variable.json'), JSON.stringify(lora.toString('base64')));
-const wenkai = join('assets', 'wenkai');
-const wenkaiIndex = JSON.parse(await readFile(join(wenkai, 'index.json'), 'utf8'));
-await copyFile(join(wenkai, 'index.json'), join(output, 'wenkai-index.json'));
-await Promise.all(wenkaiIndex.map(async (_, index) => {
-  const bytes = await readFile(join(wenkai, `${index}.woff2`));
-  await writeFile(join(output, `wenkai-${index}.json`), JSON.stringify(bytes.toString('base64')));
-}));
 
 const packages = new Set(
   [...Object.keys(metafile.inputs), ...Object.keys(agent.metafile.inputs)]

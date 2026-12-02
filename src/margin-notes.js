@@ -13,82 +13,8 @@ const STAGGER = [0, 13, 5, 22, 9, 17];
 export const MARGIN_NOTE_LAYOUT_EVENT = 'oc-pdf-margin-note-layout';
 const EMPTY = [];
 const notesByThreadList = new WeakMap();
-const noteFonts = new Map();
-const WENKAI = 'LXGW WenKai Lite';
-const latinDescriptors = { unicodeRange: 'U+0000-024F, U+1E00-1EFF' };
-const chineseGlyph = /\p{Script=Han}|[\u3000-\u303f\uff01-\uff60]/u;
 const markdownSyntax = /[*_`~\\[<!&]|^ {0,3}(?:[#>+=-]|[0-9]+[.)])|^(?: {4}|\t)/m;
 let markdownModule;
-let wenkaiIndex;
-let localWenkai;
-let lora;
-
-async function loadLocalNoteFont(family, names, descriptors) {
-  try {
-    const source = names.map(name => `local("${name}")`).join(', ');
-    document.fonts.add(await new FontFace(family, source, descriptors).load());
-    return true;
-  } catch {
-    // Local faces can be unavailable even when installed, e.g. in private browsing.
-    return false;
-  }
-}
-
-function loadLora() {
-  lora ??= loadLocalNoteFont('Lora', ['Lora-Regular', 'Lora Regular', 'Lora'], latinDescriptors)
-    .then(found => found || loadNoteFont('Lora', 'Lora-Variable', latinDescriptors));
-  return lora.then(loaded => {
-    if (!loaded) lora = undefined;
-    return loaded;
-  });
-}
-
-function loadNoteFont(family, asset, descriptors) {
-  if (noteFonts.has(asset)) return noteFonts.get(asset);
-  const load = async () => {
-    const response = await fetch(new URL(`${asset}.json`, document.baseURI));
-    if (!response.ok) throw new Error(`Could not load ${asset}: ${response.status}`);
-    const encoded = await response.json();
-    const bytes = Uint8Array.fromBase64
-      ? Uint8Array.fromBase64(encoded)
-      : Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
-    document.fonts.add(await new FontFace(family, bytes, descriptors).load());
-  };
-  const ready = load().then(() => true).catch(error => {
-    noteFonts.delete(asset);
-    console.warn(error);
-    return false;
-  });
-  noteFonts.set(asset, ready);
-  return ready;
-}
-
-async function loadWenkaiFor(glyphs) {
-  if (!glyphs) return true;
-  localWenkai ??= loadLocalNoteFont(WENKAI, [
-    'LXGWWenKaiLite-Regular', 'LXGW WenKai Lite', 'LXGWWenKai-Regular', 'LXGW WenKai',
-  ]);
-  if (await localWenkai) return true;
-  wenkaiIndex ??= fetch(new URL('wenkai-index.json', document.baseURI)).then(async response => {
-    if (!response.ok) throw new Error(`Could not load WenKai index: ${response.status}`);
-    const subsets = await response.json();
-    const lookup = new Map();
-    subsets.forEach((characters, index) => {
-      for (const character of characters) lookup.set(character, index);
-    });
-    return lookup;
-  }).catch(error => {
-    wenkaiIndex = undefined;
-    console.warn(error);
-    return null;
-  });
-  const index = await wenkaiIndex;
-  if (!index) return false;
-  const subsets = new Set(Array.from(glyphs, glyph => index.get(glyph)));
-  subsets.delete(undefined);
-  const loaded = await Promise.all([...subsets].map(subset => loadNoteFont(WENKAI, `wenkai-${subset}`)));
-  return loaded.every(Boolean);
-}
 
 export function marginNotesOf(threads) {
   if (notesByThreadList.has(threads)) return notesByThreadList.get(threads);
@@ -219,10 +145,9 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
   return function MarginNotes({ page, frame, zoom, viewRotation, viewport }) {
     const [measurements, setMeasurements] = useState(null);
     const [paperScan, setPaperScan] = useState(null);
-    const [fonts, setFonts] = useState(null);
     const [revision, setRevision] = useState(0);
     const overlay = useRef(null);
-    const { marginNotes: enabled, marginCache, marginFontSize: fontSize, marginCacheReady } = useSettings();
+    const { marginNotes: enabled, marginCache, marginFontSize: fontSize, marginFontFamily: fontFamily, marginCacheReady } = useSettings();
     const commands = useCommands();
     const translate = useTranslator();
     const pageNotes = useAnnotations(annotations => enabled && marginCacheReady
@@ -236,14 +161,11 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     const pageRef = page.ref;
     const pageId = pageRef.objectNumber;
     const signature = useMemo(() => marginPageSignature(pageNotes), [pageNotes]);
-    const cacheKey = `${page.pageIndex}:${viewRotation}:${fontSize}`;
+    const cacheKey = `${page.pageIndex}:${viewRotation}:${fontSize}:${fontFamily}`;
     const saved = marginCache.entries[cacheKey];
     const cached = hasNotes && saved?.signature === signature && !saved.stale && saved.rotation === rotation &&
       saved.width === page.width && saved.height === page.height && saved.cards.length === pageNotes.length
       ? saved : null;
-    const chinese = useMemo(() => [...new Set(pageNotes.flatMap(note =>
-      Array.from(note.text).filter(glyph => chineseGlyph.test(glyph))))].sort().join(''), [pageNotes]);
-    const fontReady = fonts?.chinese === chinese;
     const hasMarkdown = useMemo(() => pageNotes.some(note => markdownSyntax.test(note.text)), [pageNotes]);
     const [renderMarkdown, setRenderMarkdown] = useState(null);
     const markdownReady = !hasMarkdown || renderMarkdown !== null;
@@ -264,28 +186,6 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       text, renderMarkdown && markdownSyntax.test(text) ? renderMarkdown(jsx, text) : text,
     ])), [pageNotes, renderMarkdown]);
     const paperOffscreen = isPaperOffscreen(page, viewport);
-    useEffect(() => {
-      if (!hasNotes || !render) return;
-      let frame;
-      let cancelled = false;
-      const load = () => {
-        if (frame !== undefined || (!paperOffscreen && render.getPictureState(pageRef, 'stage').status !== 'ready')) return;
-        frame = requestAnimationFrame(() => {
-          void Promise.all([loadLora(), loadWenkaiFor(chinese)]).then(results => {
-            if (!cancelled) setFonts({ chinese, loaded: results.every(Boolean) });
-          });
-        });
-      };
-      const stop = render.onPictureStateChanged(event => {
-        if (event.view === 'stage') load();
-      });
-      load();
-      return () => {
-        cancelled = true;
-        cancelAnimationFrame(frame);
-        stop();
-      };
-    }, [hasNotes, chinese, render, pageId, paperOffscreen]);
     useEffect(() => render?.onInvalidated(({ pages, scope }) => {
       if (!pages.some(ref => ref.objectNumber === pageId) ||
           (scope === 'content' && marginCache.installingFallback)) return;
@@ -320,12 +220,12 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
     }, [hasNotes, render, pageId, rotation, revision, Boolean(cached), paperOffscreen]);
     const measureKey = `${cacheKey}:${page.height}:${signature}`;
     useLayoutEffect(() => {
-      if (!hasNotes || cached || !fontReady || !markdownReady || !overlay.current) return;
+      if (!hasNotes || cached || !markdownReady || !overlay.current) return;
       const cards = [...overlay.current.querySelectorAll('.oc-margin-note')];
       setMeasurements({ key: measureKey, sizes: measureNoteCards(cards) });
-    }, [hasNotes, Boolean(cached), fontReady, markdownReady, measureKey, page.height]);
+    }, [hasNotes, Boolean(cached), markdownReady, measureKey, page.height]);
     const scanReady = paperScan?.rotation === rotation && paperScan.revision === revision;
-    const settled = hasNotes && fontReady && markdownReady && measurements?.key === measureKey && scanReady;
+    const settled = hasNotes && markdownReady && measurements?.key === measureKey && scanReady;
     // Layout is in page units; scrolling and zooming only move the rendered result.
     const notes = useMemo(() => {
       if (cached) return cached.cards.map(({ index, ...card }) => {
@@ -343,8 +243,8 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
       const indices = new Map(pageNotes.map((note, index) => [commentKey(note.annotation.ref), index]));
       const cards = notes.map(({ key, side, x, top, width, height }) =>
         ({ index: indices.get(key), side, x, top, width, height }));
-      const entry = { signature, bounds, cards, rotation, viewRotation, fontSize, width: page.width, height: page.height };
-      const detail = { cacheKey, entry, persist: fonts.loaded && Boolean(paperScan.margins) };
+      const entry = { signature, bounds, cards, rotation, viewRotation, fontSize, fontFamily, width: page.width, height: page.height };
+      const detail = { cacheKey, entry, persist: Boolean(paperScan.margins) };
       let cancelled = false;
       queueMicrotask(() => {
         if (!cancelled && target?.isConnected) {
@@ -352,7 +252,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
         }
       });
       return () => { cancelled = true; };
-    }, [notes, cached, pageNotes, cacheKey, signature, rotation, viewRotation, fontSize, page.width, page.height, fonts, paperScan]);
+    }, [notes, cached, pageNotes, cacheKey, signature, rotation, viewRotation, fontSize, fontFamily, page.width, page.height, paperScan]);
     if (!hasNotes) return null;
     const maxHeight = Math.min(MAX_NOTE_HEIGHT, page.height);
     if (!notes.length) {
@@ -406,7 +306,7 @@ export function createMarginNotes(jsx, hooks, useAnnotations, useCommands, useSe
         })),
         children: jsx('span', {
           className: 'oc-note-body',
-          style: { visibility: fontReady && markdownReady ? undefined : 'hidden' },
+          style: { visibility: markdownReady ? undefined : 'hidden' },
           children: noteBodies.get(text),
         }),
       }, key);

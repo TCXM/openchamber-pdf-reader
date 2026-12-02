@@ -277,6 +277,13 @@ const { page, from, to } = batch[index];
       let source = replaceOnce(await readFile(path, 'utf8'),
         'points: sp(lp(l.quad, e.transform)),',
         'points: sp(lp(l.inkQuad ?? l.quad, e.transform)),');
+      // EmbedPDF infers one role for the whole group. Our toggle and font
+      // dialog are separate actions, not mutually exclusive choices.
+      source = replaceOnce(source, `commandId: f,
+        choice: c,
+        onRun: t`, `commandId: f,
+        choice: f === "openchamber:margin-notes" ? "checkbox" : f === "openchamber:note-font" ? "none" : c,
+        onRun: t`);
       source = replaceOnce(source,
         'background: We("page-background", d.background),',
         'background: "var(--oc-pdf-paper, #fff)",');

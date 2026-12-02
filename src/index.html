@@ -5,12 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PDF Reader</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="preload" href="./embedpdf-worker.js" as="fetch" crossorigin>
-  <link rel="preload" href="./pdfium-wasm.json" as="fetch" crossorigin>
-  <script type="module" src="./reader.js"></script>
+  <link data-pdf-asset="embedpdf-worker.js" href="./embedpdf-worker.js">
+  <link data-pdf-asset="pdfium-wasm.json" href="./pdfium-wasm.json">
+  <link data-pdf-asset="cjk-font-gzip.json" href="./cjk-font-gzip.json">
+  <script defer src="./reader.js"></script>
 </head>
 <body>
   <main id="reader" aria-label="PDF Reader"></main>
   <p id="status" role="status" aria-hidden="true">Opening PDF…</p>
+  <dialog id="note-font-dialog" aria-labelledby="note-font-title">
+    <h2 id="note-font-title"></h2>
+    <label for="note-font-families"></label>
+    <select id="note-font-families"></select>
+    <div id="note-font-custom" hidden>
+      <label for="note-font-name"></label>
+      <input id="note-font-name" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="note-font-help">
+    </div>
+    <p id="note-font-help"></p>
+    <button type="button" id="note-font-list" hidden></button>
+    <p id="note-font-preview"></p>
+    <div class="dialog-actions">
+      <button type="button" value="cancel"></button>
+      <button type="button" value="save"></button>
+    </div>
+  </dialog>
 </body>
 </html>

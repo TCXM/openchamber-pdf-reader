@@ -5,8 +5,10 @@ import { highlightDefaults } from './annotation-colors.js';
 import { commentKey, inlineCommentSurface, inlineCommentTarget } from './inline-comment.js';
 import { MARGIN_NOTE_LAYOUT_EVENT, marginNotesOf } from './margin-notes.js';
 import { MARGIN_CACHE_VERSION, marginCacheBounds, pdfLayoutIdentity, readMarginCache } from './margin-note-cache.js';
+import { chooseNoteFont, normalizeNoteFont, noteFontStack } from './note-font-picker.js';
 import { canRestore, isPaperOffscreen, readingPositionKey, rememberReadingPosition, savedCanvas } from './reading-position.js';
 import viewerControlsCss from './viewer-controls.css';
+import { readViewerAsset } from './viewer-assets.js';
 
 const host = connectHost();
 const reader = document.querySelector('#reader');
@@ -31,6 +33,7 @@ let directory;
 
 const marginFontSizes = [11, 12, 15];
 let marginFontSize = 12;
+let marginFontFamily = '';
 const marginFontCommands = marginFontSizes.map(size => ({
   id: `openchamber:margin-font-${size}`,
   label: `${size} px`,
@@ -45,7 +48,8 @@ const marginFontCommands = marginFontSizes.map(size => ({
 
 function applyMarginFont(element) {
   element.style.setProperty('--oc-margin-note-font-size', `${marginFontSize}px`);
-  element.appState = { ...element.appState, marginFontSize };
+  element.style.setProperty('--oc-margin-note-font', noteFontStack(marginFontFamily));
+  element.appState = { ...element.appState, marginFontSize, marginFontFamily };
 }
 
 const paperColors = {
@@ -134,12 +138,15 @@ host.onReady(context => {
       host.storage.get('margin-note-font-size', paperStorage).then(saved => {
         if (marginFontSizes.includes(saved)) marginFontSize = saved;
       }).catch(console.error),
+      paperStorage && host.storage.get('margin-note-font-family', paperStorage).then(saved => {
+        marginFontFamily = normalizeNoteFont(saved);
+      }).catch(console.error),
     ]);
   }
   document.documentElement.lang = locale;
   document.documentElement.style.colorScheme = theme.mode;
   document.documentElement.style.setProperty('--oc-pdf-canvas', theme.tokens.mutedSurface);
-  for (const name of ['background', 'foreground', 'muted']) {
+  for (const name of ['background', 'foreground', 'muted', 'border']) {
     document.documentElement.style.setProperty(`--oc-${name}`, theme.tokens[name]);
   }
   if (current) {
@@ -168,12 +175,12 @@ const askLabel = { label: 'Ask AI', labelKey: 'openchamber.ask', icon: 'ask-ai' 
 const strings = {
   'zh-CN': {
     'openchamber.ask': '问 AI', 'openchamber.paper.original': '原色', 'openchamber.paper.sepia': '米色',
-    'openchamber.margin.toggle': '页边便签',
+    'openchamber.margin.toggle': '显示页边便签',
     'openchamber.margin.open': '打开批注',
   },
   'zh-TW': {
     'openchamber.ask': '問 AI', 'openchamber.paper.original': '原色', 'openchamber.paper.sepia': '米色',
-    'openchamber.margin.toggle': '頁邊便箋',
+    'openchamber.margin.toggle': '顯示頁邊便箋',
     'openchamber.margin.open': '打開註解',
   },
 };
@@ -186,15 +193,8 @@ const annotationTools = [
   { id: 'free-text', defaults: { strokeWidth: 1 } },
 ];
 
-async function fetchAsset(name) {
-  const response = await fetch(new URL(name, document.baseURI));
-  if (!response.ok) throw new Error(`Could not load ${name}: ${response.status}`);
-  return response;
-}
-
 async function loadGzipAsset(name) {
-  const response = await fetchAsset(name);
-  const encoded = await response.json();
+  const encoded = JSON.parse(await readViewerAsset(name));
   const packed = Uint8Array.fromBase64
     ? Uint8Array.fromBase64(encoded)
     : Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
@@ -203,7 +203,7 @@ async function loadGzipAsset(name) {
 }
 
 function loadWorkerSource() {
-  workerSource ??= fetchAsset('embedpdf-worker.js').then(response => response.text()).catch(error => {
+  workerSource ??= readViewerAsset('embedpdf-worker.js').catch(error => {
     workerSource = undefined;
     throw error;
   });
@@ -394,11 +394,12 @@ function watchMarginFrame(state, viewer, stage, render) {
     queueMicrotask(() => {
       pending = false;
       if (stopped) return;
-      const { marginNotes, marginFontSize } = element.appState;
+      const { marginNotes, marginFontSize, marginFontFamily } = element.appState;
       const rotation = stage.getSettings().viewRotation;
-      const bounds = marginNotes ? marginCacheBounds(marginCache.entries, marginFontSize, rotation)
+      const bounds = marginNotes ? marginCacheBounds(marginCache.entries, marginFontSize, marginFontFamily, rotation)
         : original;
-      if (openingCanvas && marginNotes && rotation === openingCanvas.rotation && marginFontSize === state.openingFontSize) {
+      if (openingCanvas && marginNotes && rotation === openingCanvas.rotation &&
+          marginFontSize === state.openingFontSize && marginFontFamily === state.openingFontFamily) {
         if (bounds.left >= openingCanvas.left && bounds.right >= openingCanvas.right) openingCanvas = null;
         else {
           bounds.left = Math.max(bounds.left, openingCanvas.left);
@@ -420,8 +421,8 @@ function watchMarginFrame(state, viewer, stage, render) {
   };
   element.addEventListener(MARGIN_NOTE_LAYOUT_EVENT, onLayout);
   const stopWatching = viewer.watch(() => {
-    const { marginNotes, marginFontSize, marginCacheReady } = element.appState;
-    return `${marginNotes}:${marginFontSize}:${marginCacheReady}:${stage.getSettings().viewRotation}`;
+    const { marginNotes, marginFontSize, marginFontFamily, marginCacheReady } = element.appState;
+    return `${marginNotes}:${marginFontSize}:${marginCacheReady}:${stage.getSettings().viewRotation}:${marginFontFamily}`;
   }, updateFrame, { immediate: true });
   const stopInvalidation = render.onInvalidated(({ pages, scope }) => {
     if (scope === 'content' && marginCache.installingFallback) return;
@@ -515,6 +516,7 @@ host.onFileOpen(async file => {
   const compactPanels = matchMedia('not (pointer: coarse)').matches;
   state.openingCanvas = canRestore(state.viewpoint) ? savedCanvas(state.viewpoint) : null;
   state.openingFontSize = marginFontSize;
+  state.openingFontFamily = marginFontFamily;
   const rotation = state.openingCanvas?.rotation ?? 0;
   let engine;
   element.config = {
@@ -531,7 +533,7 @@ host.onFileOpen(async file => {
     },
     locale,
     strings,
-    appState: { paperColor, marginNotes: true, marginCache: state.marginCache, marginFontSize, marginCacheReady: false },
+    appState: { paperColor, marginNotes: true, marginCache: state.marginCache, marginFontSize, marginFontFamily, marginCacheReady: false },
     plugins: {
       stage: { openingViewpoint: state.viewpoint, viewRotation: rotation, pageFrame: {
         top: 0,
@@ -555,7 +557,7 @@ host.onFileOpen(async file => {
       .remove('menu:document', { from: 'main' })
       .addMenu('view', [
         ...layout.toJSON().menus.view,
-        ['openchamber:margin-notes'],
+        { title: text('Margin notes', '页边便签'), items: ['openchamber:margin-notes', 'openchamber:note-font'] },
         { title: text('Note text size', '便签字号'), items: marginFontCommands.map(command => command.id) },
         { title: text('Paper color', '纸张颜色'), items: paperCommands.map(command => command.id) },
       ]),
@@ -563,8 +565,18 @@ host.onFileOpen(async file => {
       ...paperCommands,
       ...marginFontCommands,
       {
+        id: 'openchamber:note-font',
+        label: text('Font…', '字体…'),
+        run: () => chooseNoteFont(marginFontFamily, text, family => {
+          if (marginFontFamily === family) return;
+          marginFontFamily = family;
+          if (current) applyMarginFont(current.element);
+          if (paperStorage) void host.storage.set('margin-note-font-family', family, paperStorage).catch(console.error);
+        }),
+      },
+      {
         id: 'openchamber:margin-notes',
-        label: 'Margin notes',
+        label: 'Show margin notes',
         labelKey: 'openchamber.margin.toggle',
         active: ({ appState }) => appState?.marginNotes !== false,
         run: () => {

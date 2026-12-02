@@ -69,6 +69,7 @@ pkijs/build/index.js:
    * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    * 
    */
-
-pkijs/build/index.js:
   //! NOTE Bag type must be imported after the SafeBagValueFactory declaration
+
+markdown-it/dist/markdown-it.mjs:
+  /*! markdown-it 15.0.3 https://github.com/markdown-it/markdown-it @license MIT */

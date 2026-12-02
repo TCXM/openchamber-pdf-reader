@@ -45,3 +45,53 @@ body {
   height: 100%;
   min-width: 0;
 }
+
+#note-font-dialog {
+  box-sizing: border-box;
+  width: min(360px, calc(100% - 24px));
+  padding: 16px;
+  border: 1px solid var(--oc-border, GrayText);
+  border-radius: 10px;
+  background: var(--oc-background, Canvas);
+  color: inherit;
+}
+
+#note-font-dialog::backdrop {
+  background: rgb(0 0 0 / 28%);
+}
+
+#note-font-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 1.15em;
+}
+
+#note-font-dialog input, #note-font-dialog select, #note-font-dialog button {
+  box-sizing: border-box;
+  min-height: 32px;
+  font: inherit;
+}
+
+#note-font-name, #note-font-families {
+  width: 100%;
+  margin-top: 4px;
+}
+
+#note-font-custom, #note-font-list {
+  margin-top: 8px;
+}
+
+#note-font-help {
+  color: var(--oc-muted, GrayText);
+}
+
+#note-font-preview {
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 6px;
+}

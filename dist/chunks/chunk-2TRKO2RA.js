@@ -1,1 +1,0 @@
-function i(n,t){return t.validationInfoError!==null?!0:n.getSettings().revocation!==null&&t.validationInfo===null}function o(n){return n.validationInfoError??"this session may not add it (it takes doc.sign)"}export{i as a,o as b};
